@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//! SHA-1 and SHA-256 using the HASH-AES (HASHCRYPT) engine of the LPC55S6x.
+//! SHA-1, SHA-256 and AES using the HASH-AES (HASHCRYPT) engine of the
+//! LPC55S6x. This module implements the digest HIL; the AES part is in
+//! [`aes`].
 //!
 //! The engine hashes 512-bit blocks (UM11126, Section 48.14.14). Runs of
 //! full blocks that start at a word-aligned address are read by the engine
@@ -14,8 +16,10 @@
 //!
 //! Unlike some other NXP parts, the LPC55S6x HASHCRYPT block cannot reload
 //! an intermediate digest, so the running hash lives only in the hardware.
-//! Only one hash can be in progress at a time, and nothing else (e.g. an AES
-//! driver) may use the block while a hash is in progress.
+//! Only one hash can be in progress at a time. The engine is shared with the
+//! AES driver through [`Engine`]: a hash holds it from its first operation
+//! until it is finished or cleared, and an AES `crypt()` for its duration.
+//! Each side gets `BUSY` while the other holds it.
 //!
 //! The same driver implements the digest HIL for both `DIGEST_LEN = 20`
 //! (SHA-1) and `DIGEST_LEN = 32` (SHA-256). The algorithm is selected with
@@ -39,6 +43,8 @@ use tock_registers_v0::registers::{ReadOnly, ReadWrite, WriteOnly};
 use tock_registers_v0::{register_bitfields, register_structs};
 
 use crate::clocks::Clock;
+
+mod aes;
 
 register_structs! {
     /// HASH-AES (HASHCRYPT)
@@ -64,7 +70,7 @@ register_structs! {
         (0x040 => digest: [ReadOnly<u32>; 8]),
         (0x060 => _reserved1),
         /// Crypto settings for AES and Salsa and ChaCha
-        (0x080 => cryptcfg: ReadWrite<u32>),
+        (0x080 => cryptcfg: ReadWrite<u32, CRYPTCFG::Register>),
         /// Returns the configuration of this block in this chip
         (0x084 => config: ReadOnly<u32>),
         (0x088 => _reserved2),
@@ -119,6 +125,43 @@ MEMCTRL [
     MASTER OFFSET(0) NUMBITS(1) [],
     /// Number of 512-bit blocks to copy starting at MEMADDR.
     COUNT OFFSET(16) NUMBITS(11) []
+],
+CRYPTCFG [
+    /// Read the AES output most significant word first.
+    MSW1ST_OUT OFFSET(0) NUMBITS(1) [],
+    /// Swap the bytes in each word of the key.
+    SWAPKEY OFFSET(1) NUMBITS(1) [],
+    /// Swap the bytes in each word of the data and IV.
+    SWAPDAT OFFSET(2) NUMBITS(1) [],
+    /// Load the key, IV and data most significant word first.
+    MSW1ST OFFSET(3) NUMBITS(1) [],
+    /// AES cipher mode.
+    AESMODE OFFSET(4) NUMBITS(2) [
+        Ecb = 0,
+        Cbc = 1,
+        Ctr = 2
+    ],
+    /// AES direction (ECB and CBC only).
+    AESDECRYPT OFFSET(6) NUMBITS(1) [
+        Encrypt = 0,
+        Decrypt = 1
+    ],
+    /// Use the hidden secret key from the PUF instead of a user key.
+    AESSECRET OFFSET(7) NUMBITS(1) [],
+    /// AES key size.
+    AESKEYSZ OFFSET(8) NUMBITS(2) [
+        Bits128 = 0,
+        Bits192 = 1,
+        Bits256 = 2
+    ],
+    /// Half-word position of the 16-bit counter in the IV (CTR mode).
+    AESCTRPOS OFFSET(10) NUMBITS(3) [],
+    /// Last block of an ICB-AES stream.
+    STREAMLAST OFFSET(16) NUMBITS(1) [],
+    /// ICB-AES counter size.
+    ICBSZ OFFSET(20) NUMBITS(2) [],
+    /// ICB-AES stream size.
+    ICBSTRM OFFSET(22) NUMBITS(2) []
 ]
 ];
 
@@ -171,6 +214,72 @@ enum Op {
     HashDigest,
 }
 
+/// Which driver holds the engine.
+#[derive(Clone, Copy, PartialEq)]
+enum Owner {
+    Free,
+    Sha,
+    Aes,
+}
+
+/// The HASHCRYPT engine, shared by the SHA driver in this module and the AES
+/// driver in [`aes`]. Only the current owner may use the engine.
+struct Engine<'a> {
+    registers: StaticRef<HashcryptRegisters>,
+    clocks: &'a Clock,
+    owner: Cell<Owner>,
+}
+
+impl<'a> Engine<'a> {
+    fn new(clocks: &'a Clock) -> Self {
+        Engine {
+            registers: HASHCRYPT_BASE,
+            clocks,
+            owner: Cell::new(Owner::Free),
+        }
+    }
+
+    /// Whether the board has enabled the engine clock.
+    fn is_clocked(&self) -> bool {
+        self.clocks.is_hashcrypt_clock_enabled()
+    }
+
+    fn owner(&self) -> Owner {
+        self.owner.get()
+    }
+
+    /// Take the engine for `user`. Succeeds if it is free or already held by
+    /// `user`, and returns `BUSY` if the other driver holds it.
+    fn claim(&self, user: Owner) -> Result<(), ErrorCode> {
+        match self.owner.get() {
+            Owner::Free => {
+                self.owner.set(user);
+                Ok(())
+            }
+            owner if owner == user => Ok(()),
+            _ => Err(ErrorCode::BUSY),
+        }
+    }
+
+    /// Give the engine back, if `user` holds it.
+    fn release(&self, user: Owner) {
+        if self.owner.get() == user {
+            self.owner.set(Owner::Free);
+        }
+    }
+
+    /// Disable the engine and its interrupts, discarding whatever state it
+    /// holds.
+    fn disable(&self) {
+        let regs = self.registers;
+        regs.intenclr
+            .write(INT::WAITING::SET + INT::DIGEST::SET + INT::ERROR::SET);
+        regs.memctrl.write(MEMCTRL::MASTER::CLEAR);
+        regs.ctrl.write(CTRL::MODE::Disabled);
+        regs.status.write(STATUS::ERROR::SET);
+    }
+}
+
 /// Clients and the digest buffer for one digest length.
 struct Clients<'a, const L: usize> {
     data: OptionalCell<&'a dyn digest::ClientData<L>>,
@@ -192,8 +301,7 @@ impl<const L: usize> Clients<'_, L> {
 }
 
 pub struct Hashcrypt<'a> {
-    registers: StaticRef<HashcryptRegisters>,
-    clocks: &'a Clock,
+    engine: Engine<'a>,
     fence: CortexMDmaFence,
     deferred_call: DeferredCall,
 
@@ -220,13 +328,14 @@ pub struct Hashcrypt<'a> {
 
     clients20: Clients<'a, SHA1_DIGEST_LEN>,
     clients32: Clients<'a, SHA256_DIGEST_LEN>,
+
+    aes: aes::Aes<'a>,
 }
 
 impl<'a> Hashcrypt<'a> {
     pub fn new(clocks: &'a Clock, fence: CortexMDmaFence) -> Self {
         Hashcrypt {
-            registers: HASHCRYPT_BASE,
-            clocks,
+            engine: Engine::new(clocks),
             fence,
             deferred_call: DeferredCall::new(),
             mode: Cell::new(Mode::Sha256),
@@ -242,17 +351,19 @@ impl<'a> Hashcrypt<'a> {
             master_blocks: Cell::new(0),
             clients20: Clients::new(),
             clients32: Clients::new(),
+            aes: aes::Aes::new(),
         }
     }
 
-    /// Whether a new operation can be started.
+    /// Check that a new operation can be started, and take the engine for
+    /// it (it may already be held for a hash in progress).
     fn check_ready(&self) -> Result<(), ErrorCode> {
-        if !self.clocks.is_hashcrypt_clock_enabled() {
+        if !self.engine.is_clocked() {
             Err(ErrorCode::OFF)
         } else if self.op.get() != Op::Idle {
             Err(ErrorCode::BUSY)
         } else {
-            Ok(())
+            self.engine.claim(Owner::Sha)
         }
     }
 
@@ -265,8 +376,8 @@ impl<'a> Hashcrypt<'a> {
             };
             // NEW_HASH must be set before switching from a previous mode,
             // otherwise the new mode does not work correctly.
-            self.registers.ctrl.write(CTRL::NEW_HASH::SET);
-            self.registers.ctrl.write(mode + CTRL::NEW_HASH::SET);
+            self.engine.registers.ctrl.write(CTRL::NEW_HASH::SET);
+            self.engine.registers.ctrl.write(mode + CTRL::NEW_HASH::SET);
             self.started.set(true);
         }
     }
@@ -274,7 +385,7 @@ impl<'a> Hashcrypt<'a> {
     /// Write the buffered (full) block to the engine. The engine must be
     /// waiting for data.
     fn write_block(&self) {
-        let regs = self.registers;
+        let regs = self.engine.registers;
         self.block.map(|block| {
             // The engine converts each little-endian word to big-endian, so
             // the bytes are hashed in memory order (UM11126, Section 48.13.3).
@@ -289,7 +400,7 @@ impl<'a> Hashcrypt<'a> {
     /// has been consumed (returns `true`) or the engine cannot accept another
     /// block yet (returns `false`; the WAITING interrupt is then enabled).
     fn process_data(&self) -> bool {
-        let regs = self.registers;
+        let regs = self.engine.registers;
         loop {
             if self.block_len.get() == 0 {
                 if let Some(blocks) = self.master_run_len() {
@@ -353,7 +464,7 @@ impl<'a> Hashcrypt<'a> {
     /// Let the engine read `blocks` blocks from the start of `data`. The
     /// engine must be waiting for data.
     fn start_master(&self, blocks: usize) {
-        let regs = self.registers;
+        let regs = self.engine.registers;
         self.data.map(|data| {
             let ptr = data.as_ptr();
             // Make the contents of the buffer visible to the engine before
@@ -377,7 +488,7 @@ impl<'a> Hashcrypt<'a> {
     /// Account for a finished bus-master run. Returns `false` if the run is
     /// still in progress.
     fn finish_master(&self) -> bool {
-        let regs = self.registers;
+        let regs = self.engine.registers;
         // DIGEST is set once `COUNT` reaches 0 and the last block is hashed.
         if !regs.status.is_set(STATUS::DIGEST) || regs.memctrl.read(MEMCTRL::COUNT) != 0 {
             return false;
@@ -396,7 +507,7 @@ impl<'a> Hashcrypt<'a> {
     /// the last block has been written (the DIGEST interrupt is then
     /// enabled).
     fn process_padding(&self) -> bool {
-        let regs = self.registers;
+        let regs = self.engine.registers;
         self.ensure_started();
         loop {
             if !regs.status.is_set(STATUS::WAITING) {
@@ -425,15 +536,17 @@ impl<'a> Hashcrypt<'a> {
         }
     }
 
-    /// Disable the engine and discard the hash state.
+    /// Disable the engine, discard the hash state and give the engine back.
+    /// Must not be called while the AES driver holds the engine.
     fn reset_hash(&self) {
-        let regs = self.registers;
-        regs.intenclr
-            .write(INT::WAITING::SET + INT::DIGEST::SET + INT::ERROR::SET);
-        regs.memctrl.write(MEMCTRL::MASTER::CLEAR);
-        regs.ctrl.write(CTRL::MODE::Disabled);
-        regs.status.write(STATUS::ERROR::SET);
+        self.engine.disable();
         self.master_blocks.set(0);
+        self.reset_hash_buffer();
+        self.engine.release(Owner::Sha);
+    }
+
+    /// Discard the hash data buffered in software.
+    fn reset_hash_buffer(&self) {
         self.block.map(|block| block.fill(0));
         self.block_len.set(0);
         self.total_len.set(0);
@@ -489,7 +602,12 @@ impl<'a> Hashcrypt<'a> {
     }
 
     pub fn handle_interrupt(&self) {
-        let regs = self.registers;
+        if self.engine.owner() == Owner::Aes {
+            self.aes.handle_interrupt(&self.engine);
+            return;
+        }
+
+        let regs = self.engine.registers;
         let status = regs.status.extract();
 
         if self.deferred_call.is_pending() {
@@ -544,6 +662,11 @@ impl<'a> Hashcrypt<'a> {
     fn complete(&self, result: Result<(), ErrorCode>) {
         let op = self.op.get();
         self.op.set(Op::Idle);
+        // Without a hash in the engine, the AES driver may use it, also from
+        // within the callback.
+        if !self.started.get() {
+            self.engine.release(Owner::Sha);
+        }
         match op {
             Op::Idle => {}
             Op::AddData => {
@@ -572,7 +695,13 @@ impl<'a> Hashcrypt<'a> {
                 // Accumulate differences so the comparison time does not
                 // depend on the position of the first mismatch.
                 let mut diff = 0;
-                for (word, expected) in self.registers.digest.iter().zip(buf.as_chunks::<4>().0) {
+                for (word, expected) in self
+                    .engine
+                    .registers
+                    .digest
+                    .iter()
+                    .zip(buf.as_chunks::<4>().0)
+                {
                     for (a, b) in word.get().to_be_bytes().iter().zip(expected) {
                         diff |= a ^ b;
                     }
@@ -586,7 +715,13 @@ impl<'a> Hashcrypt<'a> {
                 .map(|client| client.verification_done(result, buf));
         } else {
             if result.is_ok() {
-                for (word, out) in self.registers.digest.iter().zip(buf.as_chunks_mut::<4>().0) {
+                for (word, out) in self
+                    .engine
+                    .registers
+                    .digest
+                    .iter()
+                    .zip(buf.as_chunks_mut::<4>().0)
+                {
                     *out = word.get().to_be_bytes();
                 }
             }
@@ -601,14 +736,26 @@ impl<'a> Hashcrypt<'a> {
         }
         if self.mode.get() != mode {
             // The engine mode is fixed when a hash is started, so changing
-            // the algorithm discards any data already added.
-            self.reset_hash();
+            // the algorithm discards any data already added. If the AES
+            // driver holds the engine, no hash has been started in it.
+            if self.engine.owner() == Owner::Aes {
+                self.reset_hash_buffer();
+            } else {
+                self.reset_hash();
+            }
             self.mode.set(mode);
         }
         Ok(())
     }
 
     fn clear(&self) {
+        if self.engine.owner() == Owner::Aes {
+            // The engine is in use by AES, and no hash has been started in
+            // it (AES operations are refused while one is); only the
+            // buffered data needs to be dropped.
+            self.reset_hash_buffer();
+            return;
+        }
         self.reset_hash();
         if self.op.get() != Op::Idle {
             // Report the cancellation from a deferred call, as callbacks

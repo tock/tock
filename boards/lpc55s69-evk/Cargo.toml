@@ -19,6 +19,7 @@ segger = { path = "../../chips/segger" }
 capsules-core = { path = "../../capsules/core" }
 capsules-extra = { path = "../../capsules/extra" }
 capsules-system = { path = "../../capsules/system" }
+capsules-aes-gcm = { path = "../../capsules/aes_gcm" }
 
 [build-dependencies]
 tock_build_scripts = { path = "../build_scripts" }

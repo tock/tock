@@ -9,12 +9,15 @@ mod io;
 
 use core::ptr::addr_of_mut;
 
+use capsules_aes_gcm::aes_gcm::Aes128Gcm;
+use capsules_core::virtualizers::virtual_aes_ccm::VirtualAES128CCM;
 use capsules_core::virtualizers::virtual_alarm::VirtualMuxAlarm;
 use capsules_system::scheduler::round_robin::RoundRobinSched;
 use components::led::LedsComponent;
 use kernel::component::Component;
 use kernel::debug::PanicResources;
 use kernel::hil::led::LedLow;
+use kernel::hil::symmetric_encryption::{AES_BLOCK_SIZE, AES128, AESCCM, AESGCM};
 use kernel::hil::uart::{Configure, Parameters, Parity, StopBits, Width};
 use kernel::platform::chip::Chip;
 use kernel::platform::{KernelResources, SyscallDriverLookup};
@@ -77,6 +80,11 @@ const RTT_DEBUGGING: bool = false;
 
 type ChipHw = Lpc55s69<'static, Lpc55s69DefaultPeripherals<'static>>;
 
+/// AES-128 with CCM and GCM, layered on the HASHCRYPT engine, as used by the
+/// AES syscall driver.
+type AesGcm =
+    Aes128Gcm<'static, VirtualAES128CCM<'static, lpc55s6x::hashcrypt::Hashcrypt<'static>>>;
+
 /// Static variables used by io.rs.
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
 
@@ -97,6 +105,7 @@ pub struct Lpc55s69evk {
         lpc55s6x::hashcrypt::Hashcrypt<'static>,
         SHA256_DIGEST_LEN,
     >,
+    aes: &'static capsules_extra::symmetric_encryption::aes::AesDriver<'static, AesGcm, AES128>,
     scheduler: &'static RoundRobinSched<'static>,
     systick: cortexm33::systick::SysTick,
 }
@@ -114,6 +123,7 @@ impl SyscallDriverLookup for Lpc55s69evk {
             capsules_core::gpio::DRIVER_NUM => f(Some(self.gpio)),
             capsules_core::rng::DRIVER_NUM => f(Some(self.rng)),
             capsules_extra::sha256_driver::DRIVER_NUM => f(Some(self.sha)),
+            capsules_extra::symmetric_encryption::aes::DRIVER_NUM => f(Some(self.aes)),
             _ => f(None),
         }
     }
@@ -338,6 +348,31 @@ unsafe fn start() -> (
         SHA256_DIGEST_LEN,
     ));
 
+    // AES: the HASHCRYPT engine provides ECB, CBC and CTR; CCM and GCM are
+    // built on top of it in software. The CCM virtualizer and the GCM capsule
+    // only support 128-bit keys, so the syscall driver offers AES-128.
+    let aes_mux = components::aes::AesMuxComponent::new(&peripherals.hashcrypt).finalize(
+        components::aes_mux_component_static!(lpc55s6x::hashcrypt::Hashcrypt<'static>),
+    );
+    let aes_ccm = components::aes::AesVirtualComponent::new(aes_mux).finalize(
+        components::aes_virtual_component_static!(lpc55s6x::hashcrypt::Hashcrypt<'static>),
+    );
+    const GCM_CRYPT_SIZE: usize = 7 * AES_BLOCK_SIZE;
+    let gcm_crypt_buf = static_init!([u8; GCM_CRYPT_SIZE], [0; GCM_CRYPT_SIZE]);
+    let aes_gcm = static_init!(AesGcm, Aes128Gcm::new(aes_ccm, gcm_crypt_buf));
+    // The GCM capsule forwards both plain AES and CCM completions upwards.
+    kernel::hil::symmetric_encryption::AES::set_client(aes_ccm, aes_gcm);
+    AESCCM::set_client(aes_ccm, aes_gcm);
+    let aes = components::aes::AesDriverComponent::new(
+        board_kernel,
+        capsules_extra::symmetric_encryption::aes::DRIVER_NUM,
+        aes_gcm,
+        create_capability!(capabilities::MemoryAllocationCapability),
+    )
+    .finalize(components::aes_driver_component_static!(AesGcm, AES128));
+    // The component only registers the driver for the AES and CCM callbacks.
+    AESGCM::set_client(aes_gcm, aes);
+
     const INPUTMUX_SRC: u8 = 41;
 
     peripherals
@@ -451,6 +486,7 @@ unsafe fn start() -> (
         led,
         rng,
         sha,
+        aes,
         scheduler,
         systick: cortexm33::systick::SysTick::new_with_calibration(12_000_000),
     };
