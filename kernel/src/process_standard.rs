@@ -499,6 +499,10 @@ pub struct ProcessStandard<'a, C: 'static + Chip, D: 'static + ProcessStandardDe
     /// Pointer to high water mark for process buffers shared through `allow`
     allow_high_water_mark: Cell<*const u8>,
 
+    /// Pointer to the end of the code at the start of process RAM, if the
+    /// process made it read and execute only with `seal_code`.
+    code_end: OptionalCell<*const u8>,
+
     /// Process flash segment. This is the region of nonvolatile flash that
     /// the process occupies.
     flash: &'static [u8],
@@ -899,6 +903,35 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
         }
     }
 
+    fn seal_code(&self, code_size: usize) -> Result<(), ErrorCode> {
+        // Do not modify an inactive process.
+        if !self.is_running() {
+            return Err(ErrorCode::FAIL);
+        }
+
+        // Processes compiled for a fixed address run their code from flash.
+        if self.header.get_fixed_address_flash().is_some() {
+            return Err(ErrorCode::NOSUPPORT);
+        }
+
+        if self.code_end.is_some() {
+            return Err(ErrorCode::ALREADY);
+        }
+
+        if code_size == 0 || !self.in_app_owned_memory(self.mem_start(), code_size) {
+            return Err(ErrorCode::INVAL);
+        }
+
+        self.mpu_config.map_or(Err(ErrorCode::FAIL), |config| {
+            self.chip
+                .mpu()
+                .allocate_app_code_region(code_size, mpu::Permissions::ReadExecuteOnly, config)
+                .or(Err(ErrorCode::FAIL))?;
+            self.code_end.set(self.mem_start().wrapping_add(code_size));
+            Ok(())
+        })
+    }
+
     fn setup_mpu(&self) {
         self.mpu_config.map(|config| {
             // SAFETY: `configure_mpu` is unsafe, as invoking it with an incorrect
@@ -983,7 +1016,10 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
         }
 
         self.mpu_config.map_or(Err(Error::KernelError), |config| {
-            if new_break < self.allow_high_water_mark.get() || new_break >= self.mem_end() {
+            if new_break < self.allow_high_water_mark.get()
+                || new_break < self.code_end.unwrap_or(self.mem_start())
+                || new_break >= self.mem_end()
+            {
                 Err(Error::AddressOutOfBounds)
             } else if new_break > self.kernel_memory_break.get() {
                 Err(Error::OutOfMemory)
@@ -1100,7 +1136,7 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
             // `ReadWriteProcessBuffer` will handle any safety issues.
             // Therefore, we can encapsulate the unsafe.
             Ok(unsafe { ReadWriteProcessBuffer::new(buf_start_addr, 0, self.processid()) })
-        } else if self.in_app_owned_memory(buf_start_addr, size) {
+        } else if self.in_app_writeable_memory(buf_start_addr, size) {
             // TODO: Check for buffer aliasing here
 
             // Valid buffer, we need to adjust the app's watermark
@@ -1200,7 +1236,7 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
     }
 
     unsafe fn set_byte(&self, addr: *mut u8, value: u8) -> bool {
-        if self.in_app_owned_memory(addr, 1) {
+        if self.in_app_writeable_memory(addr, 1) {
             // SAFETY: We verify that this will only write process-accessible memory,
             // but this can still be undefined behavior if something else holds
             // a reference to this memory. The caller must ensure nothing else
@@ -1625,6 +1661,7 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
             sram_app_brk: self.app_memory_break() as usize,
             sram_grant_start: self.kernel_memory_break() as usize,
             sram_end: self.mem_end() as usize,
+            sram_code_end: self.code_end.get().map(|p| p as usize),
             sram_heap_start: self.debug.get_app_heap_start_pointer().map(|p| p as usize),
             sram_stack_top: self.debug.get_app_stack_start_pointer().map(|p| p as usize),
             sram_stack_bottom: self.debug.get_app_stack_min_pointer().map(|p| p as usize),
@@ -2236,6 +2273,7 @@ impl<C: 'static + Chip, D: 'static + ProcessStandardDebug> ProcessStandard<'_, C
                 kernel: kernel,
                 chip: chip,
                 allow_high_water_mark: Cell::new(initial_allow_high_water_mark),
+                code_end: OptionalCell::empty(),
                 memory_start: allocated_memory_start,
                 memory_len: allocated_memory_len,
                 header: pb.header,
@@ -2490,6 +2528,9 @@ impl<C: 'static + Chip, D: 'static + ProcessStandardDebug> ProcessStandard<'_, C
         // High water mark for `allow`ed memory is reset to the start of the
         // process's memory region.
         self.allow_high_water_mark.set(app_mpu_mem_start);
+        // The end of the code is cleared, since the new MPU configuration does
+        // not have a code region.
+        self.code_end.clear();
 
         // Store the adjusted MPU configuration:
         self.mpu_config.replace(mpu_config);
@@ -2583,6 +2624,17 @@ impl<C: 'static + Chip, D: 'static + ProcessStandardDebug> ProcessStandard<'_, C
         buf_end_addr >= buf_start_addr
             && buf_start_addr >= self.mem_start()
             && buf_end_addr <= self.app_break.get()
+    }
+
+    /// Checks if the buffer represented by the passed in base pointer and size
+    /// is within the RAM bounds the process can write to. This is the same as
+    /// `in_app_owned_memory`, except that it leaves out code the process made
+    /// read and execute only with `seal_code`. If this method returns `true`,
+    /// the buffer is guaranteed to be writable by the process and to not
+    /// overlap with the grant region.
+    fn in_app_writeable_memory(&self, buf_start_addr: *const u8, size: usize) -> bool {
+        self.in_app_owned_memory(buf_start_addr, size)
+            && buf_start_addr >= self.code_end.unwrap_or(self.mem_start())
     }
 
     /// Checks if the buffer represented by the passed in base pointer and size
