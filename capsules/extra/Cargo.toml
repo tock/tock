@@ -9,11 +9,11 @@ authors.workspace = true
 edition = "2024"
 
 [dependencies]
-tock-registers-v0 = { features = ["register_types"], workspace = true }
 kernel = { path = "../../kernel" }
 enum_primitive = { path = "../../libraries/enum_primitive" }
 tickv = { path = "../../libraries/tickv" }
 capsules-core = { path = "../core" }
+tock-registers.workspace = true
 
 [lints]
 workspace = true

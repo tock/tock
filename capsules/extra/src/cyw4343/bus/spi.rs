@@ -14,7 +14,7 @@ use kernel::hil::{gpio, time};
 use kernel::utilities::leasable_buffer::SubSliceMut;
 use kernel::{ErrorCode, utilities::cells::OptionalCell};
 use task::GspiTask;
-use tock_registers_v0::register_bitfields;
+use tock_registers::register_bitfields;
 
 /// Max packet size is max payload size + 1 command/status word
 pub const MAX_PACKET_SIZE: usize = MAX_PAYLOAD_SIZE + CMD_SIZE;

@@ -17,12 +17,12 @@ use super::descriptors::ReportDescriptor;
 use super::descriptors::TransferDirection;
 use super::usbc_client_ctrl::ClientCtrl;
 
+use core::sync::atomic::Ordering::Relaxed;
 use kernel::ErrorCode;
 use kernel::hil;
 use kernel::hil::usb::TransferType;
 use kernel::utilities::cells::OptionalCell;
 use kernel::utilities::cells::TakeCell;
-use tock_registers_v0::interfaces::Writeable;
 
 /// Use 1 Interrupt transfer IN/OUT endpoint
 const ENDPOINT_NUM: usize = 1;
@@ -279,7 +279,7 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb::Client<'a> for KeyboardHid<'a
                         // Our endpoint supports exactly 8 bytes so we use that
                         // length.
                         for i in 0..8 {
-                            packet[i].set(buf[i]);
+                            packet[i].store(buf[i], Relaxed);
                         }
 
                         // Put the TX buffer back so we can keep sending from

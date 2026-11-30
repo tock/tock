@@ -13,6 +13,7 @@ use crate::pm::{Clock, HSBClock, PBBClock, disable_clock, enable_clock};
 use crate::scif;
 use core::cell::Cell;
 use core::slice;
+use core::sync::atomic::AtomicU8;
 use kernel::debug as debugln;
 use kernel::hil;
 use kernel::hil::usb::TransferType;
@@ -466,15 +467,10 @@ impl<'a> Usbc<'a> {
 
     /// Provide a buffer for transfers in and out of the given endpoint
     /// (The controller need not be enabled before calling this method.)
-    fn endpoint_bank_set_buffer(
-        &self,
-        endpoint: EndpointIndex,
-        bank: BankIndex,
-        buf: &[InMemoryRegister<u8>],
-    ) {
+    fn endpoint_bank_set_buffer(&self, endpoint: EndpointIndex, bank: BankIndex, buf: &[AtomicU8]) {
         let e: usize = From::from(endpoint);
         let b: usize = From::from(bank);
-        let p: *const InMemoryRegister<u8> = buf.as_ptr();
+        let p: *const AtomicU8 = buf.as_ptr();
         let p: *mut u8 = p.cast_mut().cast();
 
         debug1!("Set Endpoint{}/Bank{} addr={:8?}", e, b, p);
@@ -1437,7 +1433,7 @@ impl<'a> hil::usb::UsbController<'a> for Usbc<'a> {
         self.client.set(client);
     }
 
-    fn endpoint_set_ctrl_buffer(&self, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_ctrl_buffer(&self, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             client_err!("Bad endpoint buffer size");
         }
@@ -1445,7 +1441,7 @@ impl<'a> hil::usb::UsbController<'a> for Usbc<'a> {
         self.endpoint_bank_set_buffer(EndpointIndex::new(0), BankIndex::Bank0, buf);
     }
 
-    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             client_err!("Bad endpoint buffer size");
         }
@@ -1453,7 +1449,7 @@ impl<'a> hil::usb::UsbController<'a> for Usbc<'a> {
         self.endpoint_bank_set_buffer(EndpointIndex::new(endpoint), BankIndex::Bank0, buf);
     }
 
-    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             client_err!("Bad endpoint buffer size");
         }
