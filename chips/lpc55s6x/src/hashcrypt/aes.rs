@@ -21,19 +21,6 @@
 //! it can only read input (the output must be read out by the CPU anyway)
 //! and may only access SRAM0/SRAMX.
 //!
-//! A block takes the engine less than 60 cycles, much less than taking an
-//! interrupt in Tock, so the driver polls the engine between blocks. The
-//! first interrupt (once the engine is ready for data after `crypt()`)
-//! starts the polling; it processes up to [`MAX_BLOCKS_PER_INTERRUPT`]
-//! blocks and then yields to the rest of the kernel, continuing on the next
-//! interrupt. If the engine does not respond within a bounded number of
-//! polls, the driver also falls back to waiting for an interrupt.
-//!
-//! The hardware CTR mode only increments a 16-bit counter, while the Tock
-//! HIL treats the whole IV as a 128-bit big-endian counter. CTR mode is
-//! therefore implemented by encrypting the counter blocks in ECB mode and
-//! XORing the result with the input in software.
-//!
 //! Only software-provided (user) keys are supported; the PUF secret key bus
 //! is not used.
 //!
@@ -48,15 +35,11 @@
 //! be read back from the engine. If the engine reports an error, the
 //! processed range of the destination is zeroed, so that a partly encrypted
 //! buffer is never handed out as ciphertext.
-//!
-//! The driver does not panic: buffer accesses are checked, and an
-//! inconsistent state ends the operation like an engine error.
 
 use core::cell::Cell;
 use kernel::ErrorCode;
 use kernel::hil::symmetric_encryption::{self, AES_BLOCK_SIZE, AESCBC, AESCtr, AESECB, AESKeySize};
 use kernel::utilities::cells::{MapCell, OptionalCell};
-use tock_registers_v0::fields::{Field, FieldValue};
 use tock_registers_v0::interfaces::{Readable, Writeable};
 
 use super::{CRYPTCFG, CTRL, Engine, Hashcrypt, INT, Owner, STATUS};
@@ -80,6 +63,15 @@ const MAX_BLOCKS_PER_INTERRUPT: usize = 64;
 
 /// A block in the format written to and read from the engine.
 type Words = [u32; BLOCK_WORDS];
+
+/// An engine event to wait for, flagged in both `STATUS` and `INT`.
+#[derive(Clone, Copy)]
+enum Event {
+    /// WAITING: the engine can take the next block.
+    Waiting,
+    /// DIGEST: the result of the block in the engine is ready.
+    Digest,
+}
 
 /// Result of polling the engine.
 enum Poll {
@@ -163,7 +155,7 @@ pub(super) struct Aes<'a> {
 
 /// A block as the words written to the engine. With SWAPDAT and MSW1ST
 /// set, the engine takes the bytes in memory order when each word is loaded
-/// little-endian (as the SDK does).
+/// little-endian.
 fn block_words(block: &[u8; AES_BLOCK_SIZE]) -> Words {
     // Word `i` is bytes `4i..4i + 4` as a little-endian number, which is
     // bits `32i..32i + 32` of the whole block read as a little-endian
@@ -197,44 +189,42 @@ fn load_block(buf: &[u8], offset: usize) -> Option<Words> {
 /// if it does not fit in `buf`.
 fn store_block(buf: &mut [u8], offset: usize, words: &Words) -> Option<()> {
     let block = buf.get_mut(offset..)?.first_chunk_mut::<AES_BLOCK_SIZE>()?;
-    let [w0, w1, w2, w3] = *words;
-    let (b0, rest) = block.split_first_chunk_mut::<4>()?;
-    let (b1, rest) = rest.split_first_chunk_mut::<4>()?;
-    let (b2, b3) = rest.split_first_chunk_mut::<4>()?;
-    let b3 = b3.first_chunk_mut::<4>()?;
-    *b0 = w0.to_le_bytes();
-    *b1 = w1.to_le_bytes();
-    *b2 = w2.to_le_bytes();
-    *b3 = w3.to_le_bytes();
+    *block = block_bytes(words);
     Some(())
 }
 
-/// Write words (a key or an IV) to `INDATA` and its aliases, so that the
-/// engine sees them as one consecutive group (as the SDK does).
-fn write_words(engine: &Engine, words: impl IntoIterator<Item = u32>) {
+/// Write the key to `INDATA` and its aliases, so that the engine sees it as
+/// one consecutive group.
+fn write_key(engine: &Engine, key: &[Cell<u32>]) {
     let regs = engine.registers;
-    let mut words = words.into_iter();
-    if let Some(first) = words.next() {
-        regs.indata.set(first);
-    }
-    for (alias, word) in regs.alias.iter().zip(words) {
-        alias.set(word);
+    let Some((first, rest)) = key.split_first() else {
+        return;
+    };
+    regs.indata.set(first.get());
+    for (alias, word) in regs.alias.iter().zip(rest) {
+        alias.set(word.get());
     }
 }
 
-/// Write one block to `INDATA` and its aliases.
-// Constant indices into the fixed-size register arrays are checked when
-// compiling, and avoid the loop of `write_words`.
+/// Write one block (data or an IV) to `INDATA` and its aliases.
+// Destructuring the fixed-size arrays avoids both indexing and the loop of
+// `write_key`.
 fn write_block(engine: &Engine, block: &Words) {
     let regs = engine.registers;
-    regs.indata.set(block[0]);
-    regs.alias[0].set(block[1]);
-    regs.alias[1].set(block[2]);
-    regs.alias[2].set(block[3]);
+    let [w0, w1, w2, w3] = *block;
+    let [alias0, alias1, alias2, ..] = &regs.alias;
+    regs.indata.set(w0);
+    alias0.set(w1);
+    alias1.set(w2);
+    alias2.set(w3);
 }
 
-/// Poll `STATUS` until `flag` is set, for at most [`POLL_LIMIT`] reads.
-fn poll(engine: &Engine, flag: Field<u32, STATUS::Register>) -> Poll {
+/// Poll `STATUS` until `event` is flagged, for at most [`POLL_LIMIT`] reads.
+fn poll(engine: &Engine, event: Event) -> Poll {
+    let flag = match event {
+        Event::Waiting => STATUS::WAITING,
+        Event::Digest => STATUS::DIGEST,
+    };
     for _ in 0..POLL_LIMIT {
         let status = engine.registers.status.extract();
         // The key and IV are written before any data, so the engine asking
@@ -252,9 +242,13 @@ fn poll(engine: &Engine, flag: Field<u32, STATUS::Register>) -> Poll {
     Poll::Timeout
 }
 
-/// Wait for `flag` from the interrupt handler instead of polling.
-fn wait_interrupt(engine: &Engine, flag: FieldValue<u32, INT::Register>) {
+/// Wait for `event` from the interrupt handler instead of polling.
+fn wait_interrupt(engine: &Engine, event: Event) {
     let regs = engine.registers;
+    let flag = match event {
+        Event::Waiting => INT::WAITING::SET,
+        Event::Digest => INT::DIGEST::SET,
+    };
     regs.intenclr.write(INT::WAITING::SET + INT::DIGEST::SET);
     regs.intenset.write(flag + INT::ERROR::SET);
 }
@@ -341,7 +335,7 @@ impl Aes<'_> {
         }
     }
 
-    /// Check the arguments of `crypt()`, as required by the HIL.
+    /// Check the arguments that will be passed to the `crypt()` function
     fn validate(
         &self,
         source: Option<&[u8]>,
@@ -443,9 +437,12 @@ impl Aes<'_> {
 
         // The engine expects the key (NEEDKEY), then for CBC the IV (NEEDIV),
         // and takes them as soon as they are written.
-        write_words(engine, self.key.iter().take(key_words).map(Cell::get));
+        // `key_words` is at most `MAX_KEY_WORDS`, so the key is always found.
+        if let Some(key) = self.key.get(..key_words) {
+            write_key(engine, key);
+        }
         if mode == Mode::Cbc {
-            write_words(engine, block_words(&self.chain.get()));
+            write_block(engine, &block_words(&self.chain.get()));
         }
     }
 
@@ -479,7 +476,7 @@ impl Aes<'_> {
                 if blocks == MAX_BLOCKS_PER_INTERRUPT {
                     // Let the rest of the kernel run. WAITING is level
                     // sensitive, so the interrupt is taken again right away.
-                    wait_interrupt(engine, INT::WAITING::SET);
+                    wait_interrupt(engine, Event::Waiting);
                     break Progress::Pending;
                 }
             }
@@ -487,16 +484,16 @@ impl Aes<'_> {
             // DIGEST is set when the result of the block in the engine is
             // ready. In AES mode, WAITING is only set once the previous
             // result has been read; writing earlier is an overrun error.
-            let (flag, interrupt) = if in_engine {
-                (STATUS::DIGEST, INT::DIGEST::SET)
+            let event = if in_engine {
+                Event::Digest
             } else {
-                (STATUS::WAITING, INT::WAITING::SET)
+                Event::Waiting
             };
-            match poll(engine, flag) {
+            match poll(engine, event) {
                 Poll::Ready => {}
                 Poll::Failed => break Progress::Failed,
                 Poll::Timeout => {
-                    wait_interrupt(engine, interrupt);
+                    wait_interrupt(engine, event);
                     break Progress::Pending;
                 }
             }
@@ -515,7 +512,7 @@ impl Aes<'_> {
 
             if in_engine {
                 // With MSW1ST_OUT set, the words come out in order with the
-                // bytes of each word reversed (as the SDK does); swapping
+                // bytes of each word reversed; swapping
                 // them gives words in the same format as the input.
                 let digest = &engine.registers.digest;
                 let out: Words = [
@@ -563,20 +560,19 @@ impl Aes<'_> {
         // The buffers are borrowed once per batch rather than for every
         // block: with the kernel running from flash, per-block overhead
         // costs far more than the engine itself.
-        let progress = self
-            .operation
-            .map(|op| match self.process(engine, op) {
-                Progress::Failed => {
-                    // Do not hand out a partial result: with in-place
-                    // encryption the rest of the range would still be
-                    // plaintext.
-                    op.clear_output();
-                    Progress::Failed
-                }
-                progress => progress,
-            })
-            .unwrap_or(Progress::Failed);
-        if !matches!(progress, Progress::Pending) {
+        let progress = self.operation.map(|op| {
+            let progress = self.process(engine, op);
+            if let Progress::Failed = progress {
+                // Do not hand out a partial result: with in-place
+                // encryption the rest of the range would still be
+                // plaintext.
+                op.clear_output();
+            }
+            progress
+        });
+        // Without an operation there is nothing to continue, but the engine
+        // must still be released.
+        if !matches!(progress, Some(Progress::Pending)) {
             self.finish(engine);
         }
     }
