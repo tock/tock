@@ -4,7 +4,7 @@
 
 //! SHA-1, SHA-256 and AES using the HASH-AES (HASHCRYPT) engine of the
 //! LPC55S6x. This module implements the digest HIL; the AES part is in
-//! [`aes`].
+//! the `aes` submodule.
 //!
 //! The engine hashes 512-bit blocks (UM11126, Section 48.14.14). Runs of
 //! full blocks that start at a word-aligned address are read by the engine
@@ -17,7 +17,7 @@
 //! Unlike some other NXP parts, the LPC55S6x HASHCRYPT block cannot reload
 //! an intermediate digest, so the running hash lives only in the hardware.
 //! Only one hash can be in progress at a time. The engine is shared with the
-//! AES driver through [`Engine`]: a hash holds it from its first operation
+//! AES driver through `Engine`: a hash holds it from its first operation
 //! until it is finished or cleared, and an AES `crypt()` for its duration.
 //! Each side gets `BUSY` while the other holds it.
 //!
