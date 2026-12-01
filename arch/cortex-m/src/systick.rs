@@ -5,11 +5,9 @@
 //! Cortex-M SysTick Timer
 
 use core::cell::Cell;
-use kernel::utilities::StaticRef;
+use registers::Interface;
 use tock_registers_v0::fields::FieldValue;
-use tock_registers_v0::interfaces::{Readable, Writeable};
-use tock_registers_v0::register_bitfields;
-use tock_registers_v0::registers::{ReadOnly, ReadWrite};
+use tock_registers_v0::{Mmio32, Read, Write, register_bitfields, register_map_mmio32};
 
 use core::num::NonZeroU32;
 
@@ -17,12 +15,13 @@ use core::num::NonZeroU32;
 /// SysTick `hertz` field.
 pub unsafe trait SysTickFrequencyCapability {}
 
-#[repr(C)]
-struct SystickRegisters {
-    syst_csr: ReadWrite<u32, ControlAndStatus::Register>,
-    syst_rvr: ReadWrite<u32, ReloadValue::Register>,
-    syst_cvr: ReadWrite<u32, CurrentValue::Register>,
-    syst_calib: ReadOnly<u32, CalibrationValue::Register>,
+register_map_mmio32! {
+    registers {
+        0 => syst_csr: ControlAndStatus::Register { Read, Write },
+        4 => syst_rvr: ReloadValue::Register { Read, Write },
+        8 => syst_cvr: CurrentValue::Register { Read, Write },
+        12 => syst_calib: CalibrationValue::Register { Read },
+    }
 }
 
 register_bitfields![u32,
@@ -65,23 +64,36 @@ register_bitfields![u32,
 /// The ARM Cortex-M SysTick peripheral.
 ///
 /// Documented in the Cortex-MX Devices Generic User Guide, Chapter 4.4.
-pub struct SysTick {
+pub struct SysTick<R: registers::Interface = registers::Real> {
     hertz: Cell<u32>,
     external_clock: bool,
+    registers: R,
 }
 
-const BASE_ADDR: *const SystickRegisters = 0xE000E010 as *const SystickRegisters;
-const SYSTICK_BASE: StaticRef<SystickRegisters> = unsafe { StaticRef::new(BASE_ADDR) };
+fn systick_base() -> Mmio32 {
+    Mmio32::from_addr(0xE000E010)
+}
 
 impl SysTick {
     /// Initialize the `SysTick` with default values.
     ///
     /// Use this constructor if the core implementation has a pre-calibration
     /// value in hardware.
-    pub fn new() -> SysTick {
+    ///
+    /// # Safety
+    ///
+    /// This must be a Cortex-M chip.
+    pub unsafe fn new() -> SysTick {
+        let mmio = systick_base();
         SysTick {
             hertz: Cell::new(0),
             external_clock: false,
+            // Safety:
+            // 1. The caller guaranteed this is a Cortex-M chip, and all
+            //    Cortex-M chips have a SysTick at `systick_base`.
+            // 2. `registers` was defined correctly.
+            // 3. SysTick register races cannot cause UB.
+            registers: unsafe { registers::Real::new(mmio) },
         }
     }
 
@@ -93,11 +105,15 @@ impl SysTick {
     /// * `clock_speed` - the frequency of SysTick tics in Hertz. For example,
     ///   if the SysTick is driven by the CPU clock, it is simply the CPU
     ///   speed.
-    pub fn new_with_calibration(clock_speed: u32) -> SysTick {
-        Self {
-            hertz: Cell::new(clock_speed),
-            external_clock: false,
-        }
+    ///
+    /// # Safety
+    ///
+    /// This must be a Cortex-M chip.
+    pub unsafe fn new_with_calibration(clock_speed: u32) -> SysTick {
+        // Safety: The caller guaranteed this is a Cortex-M chip.
+        let out = unsafe { Self::new() };
+        out.hertz.set(clock_speed);
+        out
     }
 
     /// Initialize the `SysTick` with an explicit clock speed and external
@@ -110,8 +126,13 @@ impl SysTick {
     /// * `clock_speed` - the frequency of SysTick tics in Hertz. For example,
     ///   if the SysTick is driven by the CPU clock, it is simply the CPU
     ///   speed.
-    pub fn new_with_calibration_and_external_clock(clock_speed: u32) -> SysTick {
-        let mut res = SysTick::new();
+    ///
+    /// # Safety
+    ///
+    /// This must be a Cortex-M chip.
+    pub unsafe fn new_with_calibration_and_external_clock(clock_speed: u32) -> SysTick {
+        // Safety: The caller guaranteed this is a Cortex-M chip.
+        let mut res = unsafe { SysTick::new() };
         res.hertz.set(clock_speed);
         res.external_clock = true;
         res
@@ -129,7 +150,7 @@ impl SysTick {
         } else {
             // The `tenms` register is the reload value for 10ms, so
             // Hertz = number of tics in 1 second = tenms * 100
-            let tenms = SYSTICK_BASE.syst_calib.read(CalibrationValue::TENMS);
+            let tenms = self.registers.syst_calib().read(CalibrationValue::TENMS);
             tenms * 100
         }
     }
@@ -152,8 +173,8 @@ impl SysTick {
     /// This doesn't write `SYST_CVR`, so it takes effect only once the
     /// counter next wraps on its own rather than immediately.
     pub fn reload(&self, reload_value: u32) {
-        SYSTICK_BASE
-            .syst_rvr
+        self.registers
+            .syst_rvr()
             .write(ReloadValue::RELOAD.val(reload_value));
     }
 }
@@ -182,21 +203,21 @@ impl kernel::platform::scheduler_timer::SchedulerTimer for SysTick {
 
         // n.b.: 4.4.5 'hints and tips' suggests setting reload before value
         self.reload(reload as u32);
-        SYSTICK_BASE.syst_cvr.set(0);
+        self.registers.syst_cvr().set(0);
 
         // OK, arm it. We really just need to set the TICKINT bit here, but
         // can't use modify() because readying the CSR register will throw away
         // evidence of expiration if one occurred, so we re-write entire value
         // instead.
-        SYSTICK_BASE
-            .syst_csr
+        self.registers
+            .syst_csr()
             .write(ControlAndStatus::TICKINT::SET + ControlAndStatus::ENABLE::SET + clock_source);
     }
 
     fn reset(&self) {
-        SYSTICK_BASE.syst_csr.set(0);
-        SYSTICK_BASE.syst_rvr.set(0);
-        SYSTICK_BASE.syst_cvr.set(0);
+        self.registers.syst_csr().set(0);
+        self.registers.syst_rvr().set(0);
+        self.registers.syst_cvr().set(0);
     }
 
     fn arm(&self) {
@@ -212,8 +233,8 @@ impl kernel::platform::scheduler_timer::SchedulerTimer for SysTick {
         // We really just need to set the TICKINT bit here, but can't `modify()`
         // because readying the CSR register will throw away evidence of
         // expiration if one occurred, so we re-write entire value instead.
-        SYSTICK_BASE
-            .syst_csr
+        self.registers
+            .syst_csr()
             .write(ControlAndStatus::TICKINT::SET + ControlAndStatus::ENABLE::SET + clock_source);
     }
 
@@ -230,15 +251,16 @@ impl kernel::platform::scheduler_timer::SchedulerTimer for SysTick {
         // We really just need to set the TICKINT bit here, but can't `modify()`
         // because readying the CSR register will throw away evidence of
         // expiration if one occurred, so we re-write entire value instead.
-        SYSTICK_BASE
-            .syst_csr
+        self.registers
+            .syst_csr()
             .write(ControlAndStatus::TICKINT::CLEAR + ControlAndStatus::ENABLE::SET + clock_source);
     }
 
     fn get_remaining_us(&self) -> Option<NonZeroU32> {
         // use u64 in case of overflow when multiplying by 1,000,000
-        let tics = SYSTICK_BASE.syst_cvr.read(CurrentValue::CURRENT) as u64;
-        if SYSTICK_BASE.syst_csr.is_set(ControlAndStatus::COUNTFLAG) {
+        let tics = self.registers.syst_cvr().read(CurrentValue::CURRENT) as u64;
+        let syst_csr = self.registers.syst_csr();
+        if syst_csr.is_set(ControlAndStatus::COUNTFLAG) {
             None
         } else {
             let hertz = self.hertz() as u64;
