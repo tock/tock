@@ -90,7 +90,7 @@ pub struct Lpc55s69evk {
     led: &'static capsules_core::led::LedDriver<'static, LedLow<'static, GpioPin<'static>>, 1>,
     button: &'static capsules_core::button::Button<'static, lpc55s6x::gpio::GpioPin<'static>>,
     rng: &'static components::rng::RngComponentType<lpc55s6x::rng::RNG<'static>>,
-    crc: &'static capsules_extra::crc::CrcDriver<'static, lpc55s6x::crc::CRC<'static>>,
+    crc: &'static capsules_extra::crc::CrcDriver<'static, lpc55s6x::crc::CrcEngine<'static>>,
     scheduler: &'static RoundRobinSched<'static>,
     systick: cortexm33::systick::SysTick,
 }
@@ -327,7 +327,7 @@ unsafe fn start() -> (
         &peripherals.crc,
         create_capability!(capabilities::MemoryAllocationCapability),
     )
-    .finalize(components::crc_component_static!(lpc55s6x::crc::CRC));
+    .finalize(components::crc_component_static!(lpc55s6x::crc::CrcEngine));
 
     const INPUTMUX_SRC: u8 = 41;
 

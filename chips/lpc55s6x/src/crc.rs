@@ -19,12 +19,11 @@
 //! Before using this driver, the board must enable the clock and release the
 //! reset of the CRC engine with `Clock::start_crc_clock`.
 
-use core::cell::Cell;
 use kernel::ErrorCode;
 use kernel::deferred_call::{DeferredCall, DeferredCallClient};
 use kernel::hil::crc::{Client, Crc, CrcAlgorithm, CrcOutput};
 use kernel::utilities::StaticRef;
-use kernel::utilities::cells::OptionalCell;
+use kernel::utilities::cells::{MapCell, OptionalCell};
 use kernel::utilities::leasable_buffer::SubSliceMut;
 use tock_registers_v0::interfaces::{Readable, Writeable};
 use tock_registers_v0::registers::{ReadWrite, WriteOnly};
@@ -95,44 +94,40 @@ const CRC_BASE: StaticRef<CrcRegisters> =
 const CRC_WR_DATA_BYTE: StaticRef<WriteOnly<u8>> =
     unsafe { StaticRef::new(0x4009_5008 as *const WriteOnly<u8>) };
 
-/// Operation whose completion the pending deferred call has to report.
-#[derive(Copy, Clone, PartialEq)]
-enum State {
-    Idle,
-    InputDone,
-    ComputeDone,
+/// Operation that has completed and whose result the pending deferred call
+/// has to report to the client.
+enum Pending {
+    /// `input` consumed the buffer, to be handed back in `input_done`.
+    Input(SubSliceMut<'static, u8>),
+    /// `compute` read the checksum, to be handed back in `crc_done`.
+    Compute(CrcOutput),
 }
 
-pub struct CRC<'a> {
+pub struct CrcEngine<'a> {
     registers: StaticRef<CrcRegisters>,
     wr_data_byte: StaticRef<WriteOnly<u8>>,
     client: OptionalCell<&'a dyn Client>,
     deferred_call: DeferredCall,
-    state: Cell<State>,
     /// Algorithm selected by `set_algorithm`, empty until then.
     algorithm: OptionalCell<CrcAlgorithm>,
-    /// Buffer to hand back in `Client::input_done`.
-    buffer: OptionalCell<SubSliceMut<'static, u8>>,
-    /// Result to hand back in `Client::crc_done`.
-    result: OptionalCell<CrcOutput>,
+    /// Set while a deferred call is pending; the driver is busy until then.
+    pending: MapCell<Pending>,
 }
 
-impl CRC<'_> {
+impl CrcEngine<'_> {
     pub fn new() -> Self {
         Self {
             registers: CRC_BASE,
             wr_data_byte: CRC_WR_DATA_BYTE,
             client: OptionalCell::empty(),
             deferred_call: DeferredCall::new(),
-            state: Cell::new(State::Idle),
             algorithm: OptionalCell::empty(),
-            buffer: OptionalCell::empty(),
-            result: OptionalCell::empty(),
+            pending: MapCell::empty(),
         }
     }
 }
 
-impl<'a> Crc<'a> for CRC<'a> {
+impl<'a> Crc<'a> for CrcEngine<'a> {
     fn set_client(&self, client: &'a dyn Client) {
         self.client.set(client);
     }
@@ -145,7 +140,7 @@ impl<'a> Crc<'a> for CRC<'a> {
     }
 
     fn set_algorithm(&self, algorithm: CrcAlgorithm) -> Result<(), ErrorCode> {
-        if self.state.get() != State::Idle {
+        if self.pending.is_some() {
             return Err(ErrorCode::BUSY);
         }
 
@@ -165,8 +160,8 @@ impl<'a> Crc<'a> for CRC<'a> {
                 self.registers.seed.set(0xFFFF_FFFF);
             }
             CrcAlgorithm::Crc16CCITT => {
-                // No output post-processing, unlike CRC-CCITT
-                // set-up, which does not reverse the input.
+                // Unlike the manual's CRC-CCITT set-up (46.7.1), the input is
+                // bit-reversed, as the HIL requires. No output post-processing.
                 self.registers
                     .mode
                     .write(MODE::CRC_POLY::CrcCcitt + MODE::BIT_RVS_WR::SET);
@@ -188,11 +183,19 @@ impl<'a> Crc<'a> for CRC<'a> {
             return Err((ErrorCode::RESERVE, data));
         }
 
-        if self.state.get() != State::Idle {
+        if self.pending.is_some() {
             return Err((ErrorCode::BUSY, data));
         }
 
-        for &byte in data.as_slice() {
+        // Feed whole words where possible:
+        // one 32-bit write replaces four byte writes, and the
+        // engine consumes it least significant byte first, i.e. in memory
+        // order. The remaining 0-3 bytes are fed one at a time.
+        let (words, tail) = data.as_slice().as_chunks::<4>();
+        for word in words {
+            self.registers.sum_wr_data.set(u32::from_le_bytes(*word));
+        }
+        for &byte in tail {
             self.wr_data_byte.set(byte);
         }
 
@@ -201,8 +204,7 @@ impl<'a> Crc<'a> for CRC<'a> {
         let len = data.len();
         data.slice(len..len);
 
-        self.buffer.set(data);
-        self.state.set(State::InputDone);
+        self.pending.put(Pending::Input(data));
         self.deferred_call.set();
 
         Ok(())
@@ -213,7 +215,7 @@ impl<'a> Crc<'a> for CRC<'a> {
             return Err(ErrorCode::RESERVE);
         };
 
-        if self.state.get() != State::Idle {
+        if self.pending.is_some() {
             return Err(ErrorCode::BUSY);
         }
 
@@ -223,13 +225,13 @@ impl<'a> Crc<'a> for CRC<'a> {
 
         let output = match algorithm {
             CrcAlgorithm::Crc32 => CrcOutput::Crc32(sum),
+            // The 16-bit checksum is in the low half of SUM.
             CrcAlgorithm::Crc16CCITT => CrcOutput::Crc16CCITT(sum as u16),
             // Never stored by `set_algorithm`.
             CrcAlgorithm::Crc32C => return Err(ErrorCode::NOSUPPORT),
         };
 
-        self.result.set(output);
-        self.state.set(State::ComputeDone);
+        self.pending.put(Pending::Compute(output));
         self.deferred_call.set();
 
         Ok(())
@@ -245,26 +247,19 @@ impl<'a> Crc<'a> for CRC<'a> {
     }
 }
 
-impl DeferredCallClient for CRC<'_> {
+impl DeferredCallClient for CrcEngine<'_> {
     fn handle_deferred_call(&self) {
-        let state = self.state.get();
-
-        // Back to Idle before calling the client, which may call `input` or
-        // `compute` again from within the callback.
-        self.state.set(State::Idle);
-
-        match state {
-            State::InputDone => {
-                if let Some(buffer) = self.buffer.take() {
-                    self.client.map(|client| client.input_done(Ok(()), buffer));
-                }
+        // Taking the pending operation makes the driver idle before the
+        // client is called, as it may call `input` or `compute` again from
+        // within the callback.
+        match self.pending.take() {
+            Some(Pending::Input(buffer)) => {
+                self.client.map(|client| client.input_done(Ok(()), buffer));
             }
-            State::ComputeDone => {
-                if let Some(output) = self.result.take() {
-                    self.client.map(|client| client.crc_done(Ok(output)));
-                }
+            Some(Pending::Compute(output)) => {
+                self.client.map(|client| client.crc_done(Ok(output)));
             }
-            State::Idle => {}
+            None => {}
         }
     }
 
