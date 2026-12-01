@@ -555,28 +555,5 @@ pub extern "C" fn start_trap_vectored() -> ! {
     );
 }
 
-/// Array used to track the "trap handler active" state per hart.
-///
-/// The `riscv` crate requires chip crates to allocate an array to
-/// track whether any given hart is currently in a trap handler. The
-/// array must be zero-initialized.
-///
-/// # Safety
-///
-/// This symbol is exported under a well-known name such that the [`rv32i`]
-/// crate's trap handler can reference it. It must contain as many `usize`-sized
-/// elements as this chip has harts (1 hart for the ESP32-C3).
-///
-/// ## `export_name`
-///
-/// `export_name` allows us to choose a custom name for this symbol which could
-/// collide with another symbol with the same name. We reference its name
-/// `_trap_handler_active` in the [`rv32i`] crate to both store and determine
-/// whether we're in a trap handler context. We must ensure that this is the
-/// only definition of this symbol per build, which we ensure by only allowing
-/// one top-level chip crate being included per board build.
-///
-/// Note: this requires a global/uniqueness guarantee.
-/// See <https://github.com/tock/tock/issues/5250>.
-#[unsafe(export_name = "_trap_handler_active")]
-static mut TRAP_HANDLER_ACTIVE: [usize; 1] = [0; 1];
+// The ESP32-C3 has a single hart.
+rv32i::trap_handler_active!(1);

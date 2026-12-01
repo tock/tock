@@ -436,6 +436,54 @@ pub extern "C" fn start_trap() -> ! {
     unimplemented!()
 }
 
+/// Define the `_trap_handler_active` global used by the RISC-V trap handler
+/// to track, per-hart, whether that hart is currently executing in a trap
+/// handler.
+///
+/// As documented on [`start_trap`], before a trap handler executes any Rust
+/// code it must indicate that a trap handler is currently active by writing
+/// a non-zero value to `_trap_handler_active + (MXLEN / 8) * mhartid`, and
+/// must reset it back to zero before returning from the trap. This array
+/// must therefore contain one `usize`-sized, zero-initialized entry per hart
+/// present on the chip.
+///
+/// The `riscv` crate cannot allocate this array itself, as it does not know
+/// how many harts a given chip has. Instead, chip crates must invoke this
+/// macro, passing the number of harts on the chip, to allocate and export
+/// the array under the `_trap_handler_active` symbol name expected by this
+/// crate's trap handling and [`thread_id`] code.
+///
+/// # Safety
+///
+/// This symbol is exported under a well-known name so that this crate's trap
+/// handler can reference it directly from assembly. The chip crate must
+/// ensure that this macro is only invoked once per build, as there must only
+/// be a single definition of the `_trap_handler_active` symbol. In practice
+/// this is ensured by only allowing one top-level chip crate to be included
+/// per board build.
+///
+/// Note: this requires a global/uniqueness guarantee.
+/// See <https://github.com/tock/tock/issues/5250>.
+///
+/// # Example
+///
+/// ```ignore
+/// // This chip has a single hart.
+/// riscv::trap_handler_active!(1);
+/// ```
+#[macro_export]
+macro_rules! trap_handler_active {
+    ($num_harts:expr) => {
+        /// Array used to track the "trap handler active" state per hart.
+        ///
+        /// See [`riscv::trap_handler_active!`] for more information.
+        #[used]
+        #[unsafe(export_name = "_trap_handler_active")]
+        pub static mut TRAP_HANDLER_ACTIVE: ::core::cell::UnsafeCell<[usize; $num_harts]> =
+            ::core::cell::UnsafeCell::new([0; $num_harts]);
+    };
+}
+
 /// RISC-V semihosting needs three exact instructions in uncompressed form.
 ///
 /// See <https://github.com/riscv/riscv-semihosting-spec/blob/main/riscv-semihosting-spec.adoc#11-semihosting-trap-instruction-sequence>

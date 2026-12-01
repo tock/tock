@@ -24,3 +24,4 @@ pub use riscv::start_trap;
 pub use riscv::support;
 pub use riscv::syscall;
 pub use riscv::thread_id;
+pub use riscv::trap_handler_active;

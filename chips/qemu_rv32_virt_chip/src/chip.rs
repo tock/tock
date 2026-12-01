@@ -294,15 +294,7 @@ pub unsafe extern "C" fn disable_interrupt_trap_handler(mcause_val: u32) {
     }
 }
 
-/// Array used to track the "trap handler active" state per hart.
-///
-/// The `riscv` crate requires chip crates to allocate an array to
-/// track whether any given hart is currently in a trap handler. The
-/// array must be zero-initialized.
-///
-/// While the QEMU rv32 virt target supports multiple harts, Tock
-/// currently always runs on the first hart, with ID zero. Hence, we
-/// allocate an array of `usizes` with length one for this purpose,
-/// intialized to zero:
-#[export_name = "_trap_handler_active"]
-static mut TRAP_HANDLER_ACTIVE: [usize; 1] = [0; 1];
+// While the QEMU rv32 virt target supports multiple harts, Tock currently
+// always runs on the first hart, with ID zero. Hence, we allocate the
+// `_trap_handler_active` array with a length of one.
+rv32i::trap_handler_active!(1);

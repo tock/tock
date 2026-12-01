@@ -517,10 +517,4 @@ pub extern "C" fn earlgrey_start_trap_vectored() -> ! {
     );
 }
 
-/// Array used to track the "trap handler active" state per hart.
-///
-/// The `riscv` crate requires chip crates to allocate an array to
-/// track whether any given hart is currently in a trap handler. The
-/// array must be zero-initialized.
-#[export_name = "_trap_handler_active"]
-static mut TRAP_HANDLER_ACTIVE: [usize; 1] = [0; 1];
+rv32i::trap_handler_active!(1);
