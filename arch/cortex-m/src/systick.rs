@@ -22,11 +22,8 @@
 //!   executes.
 
 use core::cell::Cell;
-use kernel::utilities::StaticRef;
 use tock_registers_v0::fields::FieldValue;
-use tock_registers_v0::interfaces::{Readable, Writeable};
-use tock_registers_v0::register_bitfields;
-use tock_registers_v0::registers::{ReadOnly, ReadWrite};
+use tock_registers_v0::{Mmio32, Read, Write, register_bitfields, register_map_mmio32};
 
 use core::num::NonZeroU32;
 
@@ -34,12 +31,13 @@ use core::num::NonZeroU32;
 /// SysTick frequency of a [`SysTick<DynamicHz>`].
 pub unsafe trait SysTickFrequencyCapability {}
 
-#[repr(C)]
-struct SystickRegisters {
-    syst_csr: ReadWrite<u32, ControlAndStatus::Register>,
-    syst_rvr: ReadWrite<u32, ReloadValue::Register>,
-    syst_cvr: ReadWrite<u32, CurrentValue::Register>,
-    syst_calib: ReadOnly<u32, CalibrationValue::Register>,
+register_map_mmio32! {
+    registers {
+        0 => syst_csr: ControlAndStatus::Register { Read, Write },
+        4 => syst_rvr: ReloadValue::Register { Read, Write },
+        8 => syst_cvr: CurrentValue::Register { Read, Write },
+        12 => syst_calib: CalibrationValue::Register { Read },
+    }
 }
 
 register_bitfields![u32,
@@ -293,22 +291,51 @@ impl SysTickFrequency for DynamicHz {
 /// - `F` specifies if the frequency is fixed at compile time or set at
 ///   runtime.
 /// - `EXTERNAL_CLOCK` is `true` if there is an external reference clock.
-pub struct SysTick<F: SysTickFrequency, const EXTERNAL_CLOCK: bool = false> {
+pub struct SysTick<
+    F: SysTickFrequency,
+    const EXTERNAL_CLOCK: bool = false,
+    R: registers::Interface = registers::Real,
+> {
     frequency: F,
+    registers: R,
 }
 
-const BASE_ADDR: *const SystickRegisters = 0xE000E010 as *const SystickRegisters;
-const SYSTICK_BASE: StaticRef<SystickRegisters> = unsafe { StaticRef::new(BASE_ADDR) };
+impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool> SysTick<F, EXTERNAL_CLOCK> {
+    /// Constructs a `SysTick` with the provided frequency that uses real
+    /// hardware.
+    ///
+    /// # Safety
+    ///
+    /// This must be a Cortex-M chip.
+    unsafe fn new(frequency: F) -> Self {
+        let mmio = Mmio32::from_addr(0xE000E010);
+        Self {
+            frequency,
+            // Safety:
+            // 1. The caller guaranteed this is a Cortex-M chip, and all
+            //    Cortex-M chips have a SysTick at `mmio`.
+            // 2. `registers` was defined correctly.
+            // 3. SysTick register races cannot cause UB.
+            registers: unsafe { registers::Real::new(mmio) },
+        }
+    }
+}
 
 impl<const EXTERNAL_CLOCK: bool> SysTick<DynamicHz, EXTERNAL_CLOCK> {
     /// Initialize the `SysTick` with a frequency that can be changed at
     /// runtime.
-    pub fn new_dynamic_frequency(hertz: u32) -> Self {
-        Self {
-            frequency: DynamicHz::new(hertz),
-        }
+    ///
+    /// # Safety
+    ///
+    /// This must be a Cortex-M chip.
+    pub unsafe fn new_dynamic_frequency(hertz: u32) -> Self {
+        let frequency = DynamicHz::new(hertz);
+        // Safety: The caller guaranteed this is a Cortex-M chip.
+        unsafe { Self::new(frequency) }
     }
+}
 
+impl<const EXTERNAL_CLOCK: bool, R: registers::Interface> SysTick<DynamicHz, EXTERNAL_CLOCK, R> {
     /// Modifies the locally stored frequency.
     ///
     /// # Important
@@ -333,10 +360,13 @@ impl<const MHZ: u32, const EXTERNAL_CLOCK: bool> SysTick<FixedMhz<MHZ>, EXTERNAL
     ///
     /// The frequency comes from the `SysTick` type, e.g.
     /// `SysTick<FixedMhz<64>>`.
-    pub fn new_fixed_mhz() -> Self {
-        Self {
-            frequency: FixedMhz,
-        }
+    ///
+    /// # Safety
+    ///
+    /// This must be a Cortex-M chip.
+    pub unsafe fn new_fixed_mhz() -> Self {
+        // Safety: The caller guaranteed this is a Cortex-M chip.
+        unsafe { Self::new(FixedMhz) }
     }
 }
 
@@ -346,14 +376,19 @@ impl<const KHZ: u32, const EXTERNAL_CLOCK: bool> SysTick<FixedKhz<KHZ>, EXTERNAL
     ///
     /// The frequency comes from the `SysTick` type, e.g.
     /// `SysTick<FixedKhz<12_288>>`.
-    pub fn new_fixed_khz() -> Self {
-        Self {
-            frequency: FixedKhz,
-        }
+    ///
+    /// # Safety
+    ///
+    /// This must be a Cortex-M chip.
+    pub unsafe fn new_fixed_khz() -> Self {
+        // Safety: The caller guaranteed this is a Cortex-M chip.
+        unsafe { Self::new(FixedKhz) }
     }
 }
 
-impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool> SysTick<F, EXTERNAL_CLOCK> {
+impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool, R: registers::Interface>
+    SysTick<F, EXTERNAL_CLOCK, R>
+{
     /// The `CLKSOURCE` setting for this SysTick's `EXTERNAL_CLOCK` parameter.
     const CLOCK_SOURCE: FieldValue<u32, ControlAndStatus::Register> = if EXTERNAL_CLOCK {
         // CLKSOURCE 0 --> external clock
@@ -374,42 +409,42 @@ impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool> SysTick<F, EXTERNAL_CLOCK>
     /// This doesn't write `SYST_CVR`, so it takes effect only once the
     /// counter next wraps on its own rather than immediately.
     pub fn reload(&self, reload_value: u32) {
-        SYSTICK_BASE
-            .syst_rvr
+        self.registers
+            .syst_rvr()
             .write(ReloadValue::RELOAD.val(reload_value));
     }
 }
 
-impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool>
-    kernel::platform::scheduler_timer::SchedulerTimer for SysTick<F, EXTERNAL_CLOCK>
+impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool, R: registers::Interface>
+    kernel::platform::scheduler_timer::SchedulerTimer for SysTick<F, EXTERNAL_CLOCK, R>
 {
     fn start(&self, us: NonZeroU32) {
         let reload = self.us_to_reload(us.get());
 
         // n.b.: 4.4.5 'hints and tips' suggests setting reload before value
         self.reload(reload);
-        SYSTICK_BASE.syst_cvr.set(0);
+        self.registers.syst_cvr().set(0);
 
         // OK, arm it. We really just need to set the TICKINT bit here, but
         // can't use modify() because readying the CSR register will throw away
         // evidence of expiration if one occurred, so we re-write entire value
         // instead.
-        SYSTICK_BASE.syst_csr.write(
+        self.registers.syst_csr().write(
             ControlAndStatus::TICKINT::SET + ControlAndStatus::ENABLE::SET + Self::CLOCK_SOURCE,
         );
     }
 
     fn reset(&self) {
-        SYSTICK_BASE.syst_csr.set(0);
-        SYSTICK_BASE.syst_rvr.set(0);
-        SYSTICK_BASE.syst_cvr.set(0);
+        self.registers.syst_csr().set(0);
+        self.registers.syst_rvr().set(0);
+        self.registers.syst_cvr().set(0);
     }
 
     fn arm(&self) {
         // We really just need to set the TICKINT bit here, but can't `modify()`
         // because readying the CSR register will throw away evidence of
         // expiration if one occurred, so we re-write entire value instead.
-        SYSTICK_BASE.syst_csr.write(
+        self.registers.syst_csr().write(
             ControlAndStatus::TICKINT::SET + ControlAndStatus::ENABLE::SET + Self::CLOCK_SOURCE,
         );
     }
@@ -418,14 +453,18 @@ impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool>
         // We really just need to set the TICKINT bit here, but can't `modify()`
         // because readying the CSR register will throw away evidence of
         // expiration if one occurred, so we re-write entire value instead.
-        SYSTICK_BASE.syst_csr.write(
+        self.registers.syst_csr().write(
             ControlAndStatus::TICKINT::CLEAR + ControlAndStatus::ENABLE::SET + Self::CLOCK_SOURCE,
         );
     }
 
     fn get_remaining_us(&self) -> Option<NonZeroU32> {
-        let tics = SYSTICK_BASE.syst_cvr.read(CurrentValue::CURRENT);
-        if SYSTICK_BASE.syst_csr.is_set(ControlAndStatus::COUNTFLAG) {
+        let tics = self.registers.syst_cvr().read(CurrentValue::CURRENT);
+        if self
+            .registers
+            .syst_csr()
+            .is_set(ControlAndStatus::COUNTFLAG)
+        {
             None
         } else {
             NonZeroU32::new(self.frequency.tics_to_us(tics))
@@ -436,6 +475,7 @@ impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tock_registers_v0::{FakeRegister, NoAccess, Safe};
 
     /// Reference tics -> us conversion in 64-bit arithmetic, rounding down
     /// and saturating at `u32::MAX`.
@@ -687,12 +727,35 @@ mod tests {
         assert_eq!(f.us_to_tics(u32::MAX), 0);
     }
 
+    struct FakeSystick;
+    impl registers::Interface for FakeSystick {
+        type syst_csr<'s> = FakeRegister<(), ControlAndStatus::Register, Safe, Safe>;
+        fn syst_csr(&self) -> Self::syst_csr<'_> {
+            unimplemented!()
+        }
+        type syst_rvr<'s> = FakeRegister<(), ReloadValue::Register, Safe, Safe>;
+        fn syst_rvr(&self) -> Self::syst_rvr<'_> {
+            unimplemented!()
+        }
+        type syst_cvr<'s> = FakeRegister<(), CurrentValue::Register, Safe, Safe>;
+        fn syst_cvr(&self) -> Self::syst_cvr<'_> {
+            unimplemented!()
+        }
+        type syst_calib<'s> = FakeRegister<(), CalibrationValue::Register, Safe, NoAccess>;
+        fn syst_calib(&self) -> Self::syst_calib<'_> {
+            unimplemented!()
+        }
+    }
+
     struct TestFrequencyCapability;
     unsafe impl SysTickFrequencyCapability for TestFrequencyCapability {}
 
     #[test]
     fn dynamic_hz_set_hertz() {
-        let systick: SysTick<DynamicHz> = SysTick::new_dynamic_frequency(1_000_000);
+        let systick = SysTick::<_, false, _> {
+            frequency: DynamicHz::new(1_000_000),
+            registers: FakeSystick,
+        };
         assert_eq!(systick.frequency.hertz(), 1_000_000);
         assert_eq!(systick.frequency.tics_to_us(1000), 1000);
 
@@ -717,7 +780,10 @@ mod tests {
 
     #[test]
     fn us_to_reload_clamps_to_24_bits() {
-        let systick: SysTick<FixedMhz<64>> = SysTick::new_fixed_mhz();
+        let systick = SysTick::<_, false, _> {
+            frequency: FixedMhz::<64>,
+            registers: FakeSystick,
+        };
         assert_eq!(systick.us_to_reload(10_000), 640_000);
         // 262,143 us is the longest timeslice that fits at 64 MHz.
         assert_eq!(systick.us_to_reload(262_143), 16_777_152);
@@ -725,11 +791,17 @@ mod tests {
         assert_eq!(systick.us_to_reload(1_000_000), MAX_RELOAD);
         assert_eq!(systick.us_to_reload(u32::MAX), MAX_RELOAD);
 
-        let systick: SysTick<FixedKhz<12_288>> = SysTick::new_fixed_khz();
+        let systick = SysTick::<_, false, _> {
+            frequency: FixedKhz::<12_288>,
+            registers: FakeSystick,
+        };
         assert_eq!(systick.us_to_reload(1000), 12_288);
         assert_eq!(systick.us_to_reload(u32::MAX), MAX_RELOAD);
 
-        let systick: SysTick<DynamicHz> = SysTick::new_dynamic_frequency(32_768);
+        let systick = SysTick::<_, false, _> {
+            frequency: DynamicHz::new(32_768),
+            registers: FakeSystick,
+        };
         assert_eq!(systick.us_to_reload(1_000_000), 32_768);
         assert_eq!(systick.us_to_reload(u32::MAX), MAX_RELOAD);
     }
