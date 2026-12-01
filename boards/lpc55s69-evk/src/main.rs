@@ -38,6 +38,7 @@ fn system_init() {
     clocks.start_dma_clocks();
     Pmc::new().power_up_rng();
     clocks.start_rng_clock();
+    clocks.start_crc_clock();
 }
 
 unsafe fn get_peripherals(
@@ -89,6 +90,7 @@ pub struct Lpc55s69evk {
     led: &'static capsules_core::led::LedDriver<'static, LedLow<'static, GpioPin<'static>>, 1>,
     button: &'static capsules_core::button::Button<'static, lpc55s6x::gpio::GpioPin<'static>>,
     rng: &'static components::rng::RngComponentType<lpc55s6x::rng::RNG<'static>>,
+    crc: &'static capsules_extra::crc::CrcDriver<'static, lpc55s6x::crc::CRC<'static>>,
     scheduler: &'static RoundRobinSched<'static>,
     systick: cortexm33::systick::SysTick,
 }
@@ -105,6 +107,7 @@ impl SyscallDriverLookup for Lpc55s69evk {
             capsules_core::button::DRIVER_NUM => f(Some(self.button)),
             capsules_core::gpio::DRIVER_NUM => f(Some(self.gpio)),
             capsules_core::rng::DRIVER_NUM => f(Some(self.rng)),
+            capsules_extra::crc::DRIVER_NUM => f(Some(self.crc)),
             _ => f(None),
         }
     }
@@ -318,6 +321,14 @@ unsafe fn start() -> (
     )
     .finalize(components::rng_component_static!(lpc55s6x::rng::RNG));
 
+    let crc = components::crc::CrcComponent::new(
+        board_kernel,
+        capsules_extra::crc::DRIVER_NUM,
+        &peripherals.crc,
+        create_capability!(capabilities::MemoryAllocationCapability),
+    )
+    .finalize(components::crc_component_static!(lpc55s6x::crc::CRC));
+
     const INPUTMUX_SRC: u8 = 41;
 
     peripherals
@@ -431,6 +442,7 @@ unsafe fn start() -> (
         button,
         led,
         rng,
+        crc,
         scheduler,
         systick: cortexm33::systick::SysTick::new_with_calibration(12_000_000),
     };
