@@ -13,43 +13,41 @@ use core::fmt;
 use core::num::NonZeroUsize;
 
 use kernel::platform::mpu;
-use kernel::utilities::StaticRef;
 use kernel::utilities::cells::OptionalCell;
 use kernel::utilities::math;
 use tock_registers_v0::fields::FieldValue;
-use tock_registers_v0::interfaces::{Readable, Writeable};
-use tock_registers_v0::register_bitfields;
-use tock_registers_v0::registers::{ReadOnly, ReadWrite};
+use tock_registers_v0::{Mmio32, Read, Write, register_bitfields, register_map_mmio32};
 
 /// Smallest allowable MPU region across all CortexM cores
 /// Individual cores may have bigger min sizes, but never lower than 32
 const CORTEXM_MIN_REGION_SIZE: usize = 32;
 
-/// MPU Registers for the Cortex-M3, Cortex-M4 and Cortex-M7 families
-/// Described in section 4.5 of
-/// <http://infocenter.arm.com/help/topic/com.arm.doc.dui0553a/DUI0553A_cortex_m4_dgug.pdf>
-#[repr(C)]
-pub struct MpuRegisters {
-    /// Indicates whether the MPU is present and, if so, how many regions it
-    /// supports.
-    pub mpu_type: ReadOnly<u32, Type::Register>,
+register_map_mmio32! {
+    /// MPU Registers for the Cortex-M3, Cortex-M4 and Cortex-M7 families
+    /// Described in section 4.5 of
+    /// <http://infocenter.arm.com/help/topic/com.arm.doc.dui0553a/DUI0553A_cortex_m4_dgug.pdf>
+    pub registers {
+        /// Indicates whether the MPU is present and, if so, how many regions it
+        /// supports.
+        0 => mpu_type: Type::Register { Read },
 
-    /// The control register:
-    ///   * Enables the MPU (bit 0).
-    ///   * Enables MPU in hard-fault, non-maskable interrupt (NMI).
-    ///   * Enables the default memory map background region in privileged mode.
-    pub ctrl: ReadWrite<u32, Control::Register>,
+        /// The control register:
+        ///   * Enables the MPU (bit 0).
+        ///   * Enables MPU in hard-fault, non-maskable interrupt (NMI).
+        ///   * Enables the default memory map background region in privileged mode.
+        4 => ctrl: Control::Register { Read, Write },
 
-    /// Selects the region number (zero-indexed) referenced by the region base
-    /// address and region attribute and size registers.
-    pub rnr: ReadWrite<u32, RegionNumber::Register>,
+        /// Selects the region number (zero-indexed) referenced by the region base
+        /// address and region attribute and size registers.
+        8 => rnr: RegionNumber::Register { Read, Write },
 
-    /// Defines the base address of the currently selected MPU region.
-    pub rbar: ReadWrite<u32, RegionBaseAddress::Register>,
+        /// Defines the base address of the currently selected MPU region.
+        12 => rbar: RegionBaseAddress::Register { Read, Write },
 
-    /// Defines the region size and memory attributes of the selected MPU
-    /// region. The bits are defined as in 4.5.5 of the Cortex-M4 user guide.
-    pub rasr: ReadWrite<u32, RegionAttributes::Register>,
+        /// Defines the region size and memory attributes of the selected MPU
+        /// region. The bits are defined as in 4.5.5 of the Cortex-M4 user guide.
+        16 => rasr: RegionAttributes::Register { Read, Write },
+    }
 }
 
 register_bitfields![u32,
@@ -137,9 +135,13 @@ register_bitfields![u32,
 ///
 /// There should only be one instantiation of this object as it represents
 /// real hardware.
-pub struct MPU<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> {
+pub struct MPU<
+    const NUM_REGIONS: usize,
+    const MIN_REGION_SIZE: usize,
+    R: registers::Interface = registers::Real<Mmio32>,
+> {
     /// MMIO reference to MPU registers.
-    registers: StaticRef<MpuRegisters>,
+    registers: R,
     /// Monotonically increasing counter for allocated regions, used
     /// to assign unique IDs to `CortexMConfig` instances.
     config_count: Cell<NonZeroUsize>,
@@ -154,26 +156,37 @@ impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> MPU<NUM_REGIONS, MI
     ///
     /// This implements [`mpu::MPU`] for use with Tock processes.
     ///
-    /// # Safety
-    ///
     /// This struct implements [`mpu::MPU`] which is an unsafe trait that
     /// enforces Rust memory safety when userspace processes run. This
     /// implementation guarantees that it correctly implements that trait.
-    /// However, callers must ensure this is a valid hardware MPU on their chip
-    /// and that the hardware will correctly enforce the expected memory
-    /// protection features.
-    pub const unsafe fn new(registers: StaticRef<MpuRegisters>) -> Self {
+    ///
+    /// # Safety
+    ///
+    /// 1. `mmio` must be the address of a valid hardware MPU that will
+    ///    correctly enforce the expected memory protection features.
+    /// 2. No code other than the returned object may be used to manipulate the
+    ///    MPU.
+    pub const unsafe fn new(mmio: Mmio32) -> Self {
         Self {
-            registers,
+            // Safety:
+            // 1. cortex-m chips are 32-bit, and the caller guaranteed that
+            //    `mmio` points to a valid hardware MPU.
+            // 2. mmio_registers was defined correctly.
+            // 3. The caller guaranteed that no other code manipulates the MPU.
+            registers: unsafe { registers::Real::new(mmio) },
             config_count: Cell::new(NonZeroUsize::MIN),
             hardware_is_configured_for: OptionalCell::empty(),
         }
     }
+}
 
+impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, R: registers::Interface>
+    MPU<NUM_REGIONS, MIN_REGION_SIZE, R>
+{
     // Function useful for boards where the bootloader sets up some
     // MPU configuration that conflicts with Tock's configuration:
     pub unsafe fn clear_mpu(&self) {
-        self.registers.ctrl.write(Control::ENABLE::CLEAR);
+        self.registers.ctrl().write(Control::ENABLE::CLEAR);
     }
 }
 
@@ -397,8 +410,8 @@ impl CortexMRegion {
 // `MPU` is an unsafe trait, and with this implementation we guarantee
 // that we adhere to the semantics documented on that trait and its
 // associated types and methods.
-unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> mpu::MPU
-    for MPU<NUM_REGIONS, MIN_REGION_SIZE>
+unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, R: registers::Interface>
+    mpu::MPU for MPU<NUM_REGIONS, MIN_REGION_SIZE, R>
 {
     type MpuConfig = CortexMConfig<NUM_REGIONS>;
 
@@ -406,18 +419,18 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> mpu::MPU
         // Enable the MPU, disable it during HardFault/NMI handlers, and allow
         // privileged code access to all unprotected memory.
         self.registers
-            .ctrl
+            .ctrl()
             .write(Control::ENABLE::SET + Control::HFNMIENA::CLEAR + Control::PRIVDEFENA::SET);
     }
 
     unsafe fn disable_app_mpu(&self) {
         // The MPU is not enabled for privileged mode, so we don't have to do
         // anything
-        self.registers.ctrl.write(Control::ENABLE::CLEAR);
+        self.registers.ctrl().write(Control::ENABLE::CLEAR);
     }
 
     fn number_total_regions(&self) -> usize {
-        self.registers.mpu_type.read(Type::DREGION) as usize
+        self.registers.mpu_type().read(Type::DREGION) as usize
     }
 
     fn new_config(&self) -> Option<Self::MpuConfig> {
@@ -801,8 +814,8 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> mpu::MPU
         if !self.hardware_is_configured_for.contains(&config.id) || config.is_dirty.get() {
             // Set MPU regions
             for region in config.regions.iter() {
-                self.registers.rbar.write(region.base_address());
-                self.registers.rasr.write(region.attributes());
+                self.registers.rbar().write(region.base_address());
+                self.registers.rasr().write(region.attributes());
             }
             self.hardware_is_configured_for.set(config.id);
             config.is_dirty.set(false);
