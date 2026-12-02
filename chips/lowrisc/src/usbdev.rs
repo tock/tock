@@ -8,12 +8,13 @@
 // the OpenTitan board.
 
 use core::cell::Cell;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use kernel::hil;
 use kernel::hil::usb::TransferType;
 use kernel::utilities::StaticRef;
 use kernel::utilities::cells::OptionalCell;
 use tock_registers_v0::interfaces::{ReadWriteable, Readable, Writeable};
-use tock_registers_v0::registers::{InMemoryRegister, ReadOnly, ReadWrite, WriteOnly};
+use tock_registers_v0::registers::{ReadOnly, ReadWrite, WriteOnly};
 use tock_registers_v0::{LocalRegisterCopy, register_bitfields, register_structs};
 
 pub const N_ENDPOINTS: usize = 12;
@@ -304,8 +305,8 @@ impl From<BankIndex> for usize {
 
 #[repr(C)]
 pub struct Endpoint<'a> {
-    slice_in: OptionalCell<&'a [InMemoryRegister<u8>]>,
-    slice_out: OptionalCell<&'a [InMemoryRegister<u8>]>,
+    slice_in: OptionalCell<&'a [AtomicU8]>,
+    slice_out: OptionalCell<&'a [AtomicU8]>,
     state: Cell<EndpointState>,
 
     _reserved: u32,
@@ -492,7 +493,7 @@ impl<'a> Usb<'a> {
 
             let mut to_write: u64 = 0;
             for (i, buf) in slice[slice_start..slice_end].iter().enumerate() {
-                to_write |= (buf.get() as u64) << (i * 8);
+                to_write |= (buf.load(Relaxed) as u64) << (i * 8);
             }
 
             // Write the data
@@ -506,7 +507,7 @@ impl<'a> Usb<'a> {
         if slice_start < size {
             let mut to_write: u64 = 0;
             for (i, buf) in slice[slice_start..size].iter().enumerate() {
-                to_write |= (buf.get() as u64) << (i * 8);
+                to_write |= (buf.load(Relaxed) as u64) << (i * 8);
             }
 
             // Write the data
@@ -530,7 +531,7 @@ impl<'a> Usb<'a> {
             let data = self.registers.buffer[(buf_id * 8) + offset].get();
 
             for (i, d) in data.to_ne_bytes().iter().enumerate() {
-                slice[(offset * 8) + i].set(*d);
+                slice[(offset * 8) + i].store(*d, Relaxed);
             }
         }
     }
@@ -566,7 +567,7 @@ impl<'a> Usb<'a> {
                 // client's ctrl_setup() will parse it as a SetupData
                 // descriptor.
                 for (i, buf) in hw_buf.get().to_ne_bytes().iter().enumerate() {
-                    ep_buf[i].set(*buf);
+                    ep_buf[i].store(*buf, Relaxed);
                 }
 
                 match state {
@@ -964,7 +965,7 @@ impl<'a> Usb<'a> {
 
     /// Provide a buffer for transfers in and out of the given endpoint
     /// (The controller need not be enabled before calling this method.)
-    fn endpoint_bank_set_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_bank_set_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         self.descriptors[endpoint].slice_in.set(buf);
         self.descriptors[endpoint].slice_out.set(buf);
     }
@@ -975,15 +976,15 @@ impl<'a> hil::usb::UsbController<'a> for Usb<'a> {
         self.client.set(client);
     }
 
-    fn endpoint_set_ctrl_buffer(&self, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_ctrl_buffer(&self, buf: &'a [AtomicU8]) {
         self.endpoint_bank_set_buffer(0, buf);
     }
 
-    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         self.endpoint_bank_set_buffer(endpoint, buf);
     }
 
-    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         self.endpoint_bank_set_buffer(endpoint, buf);
     }
 

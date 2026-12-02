@@ -36,10 +36,10 @@ use super::descriptors::TransferDirection;
 
 use core::cell::Cell;
 use core::cmp::min;
+use core::sync::atomic::Ordering::Relaxed;
 
 use kernel::hil;
 use kernel::hil::usb::TransferType;
-use tock_registers_v0::interfaces::Writeable;
 
 const DESCRIPTOR_BUFLEN: usize = 128;
 
@@ -383,7 +383,7 @@ impl<'a, 'b, U: hil::usb::UsbController<'a>> ClientCtrl<'a, 'b, U> {
 
                     // Copy a packet into the endpoint buffer
                     for (i, b) in packet.iter().enumerate() {
-                        buf[i].set(b.get());
+                        buf[i].store(b.get(), Relaxed);
                     }
 
                     let start = start + packet_bytes;

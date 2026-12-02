@@ -7,6 +7,7 @@
 //! It responds to standard device requests and can be enumerated.
 
 use core::cell::Cell;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 use super::descriptors::{
     self, Buffer8, DeviceDescriptor, EndpointAddress, EndpointDescriptor, TransferDirection,
@@ -16,8 +17,6 @@ use super::usbc_client_ctrl::ClientCtrl;
 use kernel::debug;
 use kernel::hil;
 use kernel::hil::usb::TransferType;
-use tock_registers_v0::interfaces::{Readable, Writeable};
-use tock_registers_v0::registers::InMemoryRegister;
 
 const VENDOR_ID: u16 = 0x6667;
 const PRODUCT_ID: u16 = 0xabcd;
@@ -136,7 +135,7 @@ impl<'a, C: hil::usb::UsbController<'a>> Client<'a, C> {
     }
 
     #[inline]
-    fn buffer(&'a self, i: usize) -> &'a [InMemoryRegister<u8>; 8] {
+    fn buffer(&'a self, i: usize) -> &'a [AtomicU8; 8] {
         &self.buffers[i - 1].buf
     }
 }
@@ -208,7 +207,7 @@ impl<'a, C: hil::usb::UsbController<'a>> hil::usb::Client<'a> for Client<'a, C> 
                     // Copy the entire echo buffer into the packet
                     let packet = self.buffer(endpoint);
                     for i in 0..packet_bytes {
-                        packet[i].set(self.echo_buf[i].get());
+                        packet[i].store(self.echo_buf[i].get(), Relaxed);
                     }
                     self.echo_len.set(0);
 
@@ -252,7 +251,7 @@ impl<'a, C: hil::usb::UsbController<'a>> hil::usb::Client<'a> for Client<'a, C> 
                     // Copy the packet into our echo buffer
                     let packet = self.buffer(endpoint);
                     for i in 0..new_len {
-                        self.echo_buf[current_len + i].set(packet[i].get());
+                        self.echo_buf[current_len + i].set(packet[i].load(Relaxed));
                     }
                     self.echo_len.set(total_len);
 
