@@ -124,6 +124,14 @@ register_bitfields![u32,
             ReadOnly = 0b110,               // R-          R-
             ReadOnlyAlias = 0b111           // R-          R-
         ],
+        /// Type extension: with C and B, the memory type of the region
+        TEX OFFSET(19) NUMBITS(3) [],
+        /// Shareable
+        S OFFSET(18) NUMBITS(1) [],
+        /// Cacheable
+        C OFFSET(17) NUMBITS(1) [],
+        /// Bufferable
+        B OFFSET(16) NUMBITS(1) [],
         /// Subregion disable bits
         SRD OFFSET(8) NUMBITS(8) [],
         /// Specifies the region size, being 2^(SIZE+1) (minimum 3)
@@ -331,9 +339,12 @@ impl CortexMRegion {
 
         let size_value = math::log_base_two(region_size as u32) - 1;
 
-        // Attributes register
+        // Attributes register. TEX=0b001, C=0, B=0: Normal memory, not cacheable. With TEX, C and B
+        // all 0, a region is Strongly-ordered, and an unaligned access to it faults on a
+        // Cortex-M7.
         let mut attributes = RegionAttributes::ENABLE::SET
             + RegionAttributes::SIZE.val(size_value)
+            + RegionAttributes::TEX.val(0b001)
             + access
             + execute;
 
