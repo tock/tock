@@ -225,11 +225,6 @@ impl PwmRegistersManager {
 
             // Create the dma slice for the duty cycle buffer. This ensures
             // that we can soundly share it with the DMA hardware.
-            //
-            // TODO: This is a bit awkward; ideally we would just pass `buf` to
-            // a `DmaSliceMutImmut`, but it has no `take` method currently to
-            // retrieve the underlying buffer, so we go through the sub slice
-            // path so that we can get it back out.
             let dma_slice = DmaSubSliceMutImmut::new(SubSliceMutImmut::from(buf), fence);
 
             // Provide the buffer pointer to the hardware DMA engine.
