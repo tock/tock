@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::{App, SerialPort, TestCase, TestStep};
+use crate::{App, FileSource, SerialPort, TestCase, TestStep};
 
 pub static BOARD: super::Board = super::Board {
     name: "an386_appload",
@@ -41,7 +41,7 @@ static TESTS: &[TestCase] = &[
             },
             TestStep::SendFileYmodem {
                 port: SerialPort::Secondary,
-                path: "../../../../libtock-c/examples/tests/hello_loop/build/cortex-m4/cortex-m4.tbf",
+                source: FileSource::LibtockC("tests/hello_loop/build/cortex-m4/cortex-m4.tbf"),
             },
             TestStep::WaitSerialInOrder {
                 needles: &["Hello", "Hello", "Hello", "Hello", "Hello"],
@@ -63,7 +63,7 @@ static TESTS: &[TestCase] = &[
             },
             TestStep::SendFileYmodem {
                 port: SerialPort::Secondary,
-                path: "../../../../libtock-c/examples/c_hello/build/cortex-m4/cortex-m4.tbf",
+                source: FileSource::LibtockC("c_hello/build/cortex-m4/cortex-m4.tbf"),
             },
             TestStep::WaitSerialInOrder {
                 needles: &["Hello World!"],
@@ -71,7 +71,7 @@ static TESTS: &[TestCase] = &[
             },
             TestStep::SendFileYmodem {
                 port: SerialPort::Secondary,
-                path: "../../../../libtock-c/examples/tests/printf_long/build/cortex-m4/cortex-m4.tbf",
+                source: FileSource::LibtockC("tests/printf_long/build/cortex-m4/cortex-m4.tbf"),
             },
             TestStep::WaitSerialInOrder {
                 needles: &[

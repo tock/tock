@@ -573,8 +573,9 @@ pub(crate) enum TestStep {
     /// `"\n"` if the board expects a line ending.
     SendSerial(&'static str),
     /// Send a file to the device over a serial port using the YMODEM
-    /// protocol, as e.g. the host-side `lsb`/`sb --ymodem` tools do.  `path`
-    /// is resolved relative to the runner's working directory.  `port` must
+    /// protocol, as e.g. the host-side `lsb`/`sb --ymodem` tools do.
+    /// `source` says where the file lives and is resolved to an absolute
+    /// path, so the test stays portable across checkouts.  `port` must
     /// be `SerialPort::Secondary` (with `TestCase::needs_serial1` set) --
     /// the primary port is read as text lines so its output can be streamed
     /// live, which doesn't work for YMODEM's raw binary framing.  The
@@ -582,7 +583,7 @@ pub(crate) enum TestStep {
     /// receiver.
     SendFileYmodem {
         port: SerialPort,
-        path: &'static str,
+        source: FileSource,
     },
 }
 
@@ -591,6 +592,25 @@ pub(crate) enum TestStep {
 pub(crate) enum App {
     /// A libtock-c app identified by its path relative to `libtock-c/examples/`.
     LibtockC(&'static str),
+}
+
+/// Where a file used by a [`TestStep`] (e.g. `SendFileYmodem`) comes from.
+/// Tests must say explicitly which root a path is relative to, so new roots
+/// (e.g. a file shipped elsewhere) can be added without changing the
+/// meaning of existing tests.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FileSource {
+    /// A path relative to `libtock-c/examples/` (the same root as
+    /// `App::LibtockC`).
+    LibtockC(&'static str),
+}
+
+impl FileSource {
+    fn resolve(&self, libtock_c_dir: &Path) -> PathBuf {
+        match self {
+            FileSource::LibtockC(path) => libtock_c_dir.join("examples").join(path),
+        }
+    }
 }
 
 pub(crate) struct TestCase {
@@ -615,6 +635,7 @@ pub(crate) struct TestCase {
 /// Execute all steps for a test.
 fn run_steps(
     steps: &[TestStep],
+    libtock_c_dir: &Path,
     qmp: &mut QmpConnection,
     serial: &mut SerialPorts,
 ) -> Result<(), String> {
@@ -645,8 +666,8 @@ fn run_steps(
                     .and_then(|_| serial.primary_write.flush())
                     .map_err(|e| format!("serial write failed: {}", e))?;
             }
-            TestStep::SendFileYmodem { port, path } => {
-                println!("Sending file via YMODEM ({:?}): {}", port, path);
+            TestStep::SendFileYmodem { port, source } => {
+                println!("Sending file via YMODEM ({:?}): {:?}", port, source);
                 match port {
                     // The primary port is read as decoded text lines (see
                     // `spawn_serial_reader`) so its output can be streamed
@@ -657,21 +678,22 @@ fn run_steps(
                         "SendFileYmodem does not support SerialPort::Primary: \
                          that port is read as text lines, not a raw byte \
                          stream; use SerialPort::Secondary (needs_serial1) \
-                         instead (path: {:?})",
-                        path
+                         instead (source: {:?})",
+                        source
                     )),
                     SerialPort::Secondary => {
                         let (reader, writer) = serial.secondary.as_mut().ok_or_else(|| {
                             format!(
                                 "step requests the secondary serial port to send {:?}, but \
                                  this test's TestCase does not set needs_serial1",
-                                path
+                                source
                             )
                         })?;
-                        send_file_ymodem(reader, writer, Path::new(path))
+                        let full_path = source.resolve(libtock_c_dir);
+                        send_file_ymodem(reader, writer, &full_path)
                     }
                 }?;
-                println!("YMODEM transfer complete: {}", path);
+                println!("YMODEM transfer complete: {:?}", source);
             }
         }
     }
@@ -690,7 +712,7 @@ fn run_test(tc: &TestCase, libtock_c_dir: &Path, board_dir: &str) -> Result<(), 
         board_dir,
         tc.needs_serial1,
         |qmp, serial| {
-            run_steps(tc.steps, qmp, serial)?;
+            run_steps(tc.steps, libtock_c_dir, qmp, serial)?;
 
             // Wait for the display to settle before capturing.
             if !tc.screenshot_delay.is_zero() {
@@ -764,7 +786,7 @@ fn cmd_screenshot(
         |qmp, serial| {
             // Run all steps (serial waits, key presses, sleeps) so the board
             // reaches a known state before the screenshot is captured.
-            run_steps(tc.steps, qmp, serial)?;
+            run_steps(tc.steps, libtock_c_dir, qmp, serial)?;
 
             // Wait for the display to settle before capturing.
             if !tc.screenshot_delay.is_zero() {
