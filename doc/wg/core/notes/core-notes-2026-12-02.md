@@ -108,7 +108,7 @@ fn enable() {
  * Johnathan: No. Because it has no idea what it's point at.
  * Pat: So for "B", we want to go with `Mmio32Ptr`.
  * Pat: So let's go back to "A"
- * Leon: In the macro where you define the register_map, you specify and underlying bus. By default that's an MMIO bus, so it's constructed over an MMIO Address. But for x86 that bus is a Port. So is there a name that refers to a reference on a bus that we can use here? When we create a mock device, we're creating an instance on a Mock bus.
+ * Leon: In the macro where you define the register_map, you specify an underlying bus. By default that's an MMIO bus, so it's constructed over an MMIO Address. But for x86 that bus is a Port. So is there a name that refers to a reference on a bus that we can use here? When we create a mock device, we're creating an instance on a Mock bus.
  * Johnathan: When you Mock, you're faking the device, not a bus. Bus completely disappears for Mocks.
  * Leon: We could do Physical. No, that would get too confusing.
  * Leon: We have the problem where we're emitting one type name regardless of the bus. HardwareRegisters would be appropriate for MMIO, but not for PMIO. Is there a way we could make that name more specific?
@@ -131,7 +131,7 @@ fn enable() {
  * Amit: Do we have any consensus here?
  * Johnathan: Not exactly. We all seem to agree to remove Real as the name.
  * Leon: I think the word Registers is too overloaded
- * Pat: Thinking about how we teach this to users, most places you shouldn't be refer to references to registers anyways. You should be using `spi_registers::interface` as that lets you swap things out for mocks. `spi_registers::hardware` is one particular implementation. But you shouldn't be using hardware, you should be passing around things that support the generic interface. So in some ways, not having a registers forces you to recognize that you shouldn't be passing around registers, but rather references to interfaces.
+ * Pat: Thinking about how we teach this to users, most places you shouldn't be referring to references to the hardware registers anyways. You should be using `spi_registers::Interface` as that lets you swap things out for mocks. `spi_registers::Hardware` is one particular implementation. But you shouldn't be using hardware, you should be passing around things that support the generic interface. So in some ways, not having a registers forces you to recognize that you shouldn't be passing around registers, but rather references to interfaces.
  * Pat: Brad was talking about ergonomics of drivers, and drivers expect registers. But drivers should be using the interface, not registers. Only the instantiation should be using registers. Having Registers makes it too easy to get that wrong
  * Branden: Confused though, as Brad's snippet shows that spi_registers::Real is used in each function
  * Johnathan: That snippet isn't quite right for how this would be used. It wouldn't be in each function like that
