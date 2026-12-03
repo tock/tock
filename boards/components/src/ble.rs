@@ -41,7 +41,7 @@ pub type BLEComponentType<B, A> =
 
 pub struct BLEComponent<
     A: kernel::hil::time::Alarm<'static> + 'static,
-    B: kernel::hil::ble_advertising::BleAdvertisementDriver<'static> + BleConfig + 'static,
+    B: kernel::hil::ble_advertising::BleAdvertisement<'static> + BleConfig + 'static,
     CAP: MemoryAllocationCapability + 'static,
 > {
     board_kernel: &'static kernel::Kernel,
@@ -53,7 +53,7 @@ pub struct BLEComponent<
 
 impl<
     A: kernel::hil::time::Alarm<'static> + 'static,
-    B: kernel::hil::ble_advertising::BleAdvertisementDriver<'static> + BleConfig + 'static,
+    B: kernel::hil::ble_advertising::BleAdvertisement<'static> + BleConfig + 'static,
     CAP: MemoryAllocationCapability + 'static,
 > BLEComponent<A, B, CAP>
 {
@@ -76,7 +76,7 @@ impl<
 
 impl<
     A: kernel::hil::time::Alarm<'static> + 'static,
-    B: kernel::hil::ble_advertising::BleAdvertisementDriver<'static> + BleConfig + 'static,
+    B: kernel::hil::ble_advertising::BleAdvertisement<'static> + BleConfig + 'static,
     CAP: MemoryAllocationCapability + 'static,
 > Component for BLEComponent<A, B, CAP>
 {
@@ -110,12 +110,8 @@ impl<
             buffer,
             ble_radio_virtual_alarm,
         ));
-        kernel::hil::ble_advertising::BleAdvertisementDriver::set_receive_client(
-            self.radio, ble_radio,
-        );
-        kernel::hil::ble_advertising::BleAdvertisementDriver::set_transmit_client(
-            self.radio, ble_radio,
-        );
+        kernel::hil::ble_advertising::BleAdvertisement::set_receive_client(self.radio, ble_radio);
+        kernel::hil::ble_advertising::BleAdvertisement::set_transmit_client(self.radio, ble_radio);
         ble_radio_virtual_alarm.set_alarm_client(ble_radio);
 
         ble_radio

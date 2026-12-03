@@ -65,7 +65,7 @@
 //! Usage
 //! -----
 //!
-//! You need a device that provides the `kernel::BleAdvertisementDriver` trait along with a virtual
+//! You need a device that provides the `kernel::BleAdvertisement` trait along with a virtual
 //! timer to perform events and not block the entire kernel
 //!
 //! ```rust,ignore
@@ -82,9 +82,9 @@
 //!     board_kernel.create_grant(&grant_cap),
 //!     &mut nrf5x::ble_advertising_driver::BUF,
 //!     ble_radio_virtual_alarm));
-//! nrf5x::ble_advertising_hil::BleAdvertisementDriver::set_rx_client(&nrf52::radio::RADIO,
+//! nrf5x::ble_advertising_hil::BleAdvertisement::set_rx_client(&nrf52::radio::RADIO,
 //!                                                                   ble_radio);
-//! nrf5x::ble_advertising_hil::BleAdvertisementDriver::set_tx_client(&nrf52::radio::RADIO,
+//! nrf5x::ble_advertising_hil::BleAdvertisement::set_tx_client(&nrf52::radio::RADIO,
 //!                                                                   ble_radio);
 //! ble_radio_virtual_alarm.set_client(ble_radio);
 //! ```
@@ -255,7 +255,7 @@ impl App {
         channel: RadioChannel,
     ) -> Result<(), ErrorCode>
     where
-        B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+        B: ble_advertising::BleAdvertisement<'a> + ble_advertising::BleConfig,
         A: kernel::hil::time::Alarm<'a>,
     {
         // Ensure we have an address set before advertisement
@@ -325,7 +325,7 @@ impl App {
 
 pub struct BLE<'a, B, A>
 where
-    B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+    B: ble_advertising::BleAdvertisement<'a> + ble_advertising::BleConfig,
     A: kernel::hil::time::Alarm<'a>,
 {
     radio: &'a B,
@@ -344,7 +344,7 @@ where
 
 impl<'a, B, A> BLE<'a, B, A>
 where
-    B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+    B: ble_advertising::BleAdvertisement<'a> + ble_advertising::BleConfig,
     A: kernel::hil::time::Alarm<'a>,
 {
     pub fn new(
@@ -405,7 +405,7 @@ where
 // Timer alarm
 impl<'a, B, A> kernel::hil::time::AlarmClient for BLE<'a, B, A>
 where
-    B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+    B: ble_advertising::BleAdvertisement<'a> + ble_advertising::BleConfig,
     A: kernel::hil::time::Alarm<'a>,
 {
     // When an alarm is fired, we find which apps have expired timers. Expired
@@ -479,7 +479,7 @@ where
 // Callback from the radio once a RX event occur
 impl<'a, B, A> ble_advertising::RxClient for BLE<'a, B, A>
 where
-    B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+    B: ble_advertising::BleAdvertisement<'a> + ble_advertising::BleConfig,
     A: kernel::hil::time::Alarm<'a>,
 {
     fn receive_event(&self, buf: &'static mut [u8], len: u8, result: Result<(), ErrorCode>) {
@@ -549,7 +549,7 @@ where
 // Callback from the radio once a TX event occur
 impl<'a, B, A> ble_advertising::TxClient for BLE<'a, B, A>
 where
-    B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+    B: ble_advertising::BleAdvertisement<'a> + ble_advertising::BleConfig,
     A: kernel::hil::time::Alarm<'a>,
 {
     // The Result<(), ErrorCode> indicates valid CRC or not, not used yet but could be used for
@@ -601,7 +601,7 @@ where
 // System Call implementation
 impl<'a, B, A> SyscallDriver for BLE<'a, B, A>
 where
-    B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+    B: ble_advertising::BleAdvertisement<'a> + ble_advertising::BleConfig,
     A: kernel::hil::time::Alarm<'a>,
 {
     fn command(
