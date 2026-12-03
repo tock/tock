@@ -28,6 +28,21 @@ static TESTS: &[TestCase] = &[
         needs_serial1: false,
     },
     TestCase {
+        name: "printf_long",
+        description: "Run printf_long so we have a compiled binary.",
+        apps: &[App::LibtockC("tests/printf_long")],
+        steps: &[TestStep::WaitSerialInOrder {
+            needles: &[
+                "Hi welcome to Tock. This test makes sure that a greater than 64 byte message can be printed.",
+                "And a short message.",
+            ],
+            timeout: Duration::from_secs(10),
+        }],
+        screenshot_delay: Duration::from_millis(0),
+        expected_screen_hash: None,
+        needs_serial1: false,
+    },
+    TestCase {
         name: "appload-ymodem-hello-loop",
         description: "",
         apps: &[
