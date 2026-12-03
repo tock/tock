@@ -300,6 +300,13 @@ impl CortexMRegion {
             return None;
         }
 
+        // An empty span, or one past subregion 7, folds over `0..=usize::MAX` below.
+        if subregions.is_some_and(|(min_subregion, max_subregion)| {
+            min_subregion > max_subregion || max_subregion >= 8
+        }) {
+            return None;
+        }
+
         // Determine access and execute permissions
         let (access, execute) = match permissions {
             mpu::Permissions::ReadWriteExecute => (
@@ -737,6 +744,11 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> mpu::MPU
 
         // Out of memory
         if app_memory_break > kernel_memory_break {
+            return Err(());
+        }
+
+        // A break at the region start enables no subregion, and an MPU region has at least one.
+        if app_memory_break <= region_start {
             return Err(());
         }
 
