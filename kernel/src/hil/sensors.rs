@@ -329,3 +329,44 @@ pub trait RainFallClient {
     /// - `NOSUPPORT`: Indicates that the value of `hours` is not supported.
     fn callback(&self, value: Result<usize, ErrorCode>);
 }
+
+/// A basic interface for a lightning sensor.
+///
+/// Lightning sensors are event driven: once enabled they report each
+/// detected lightning strike via the `LightningClient` callback, until they
+/// are disabled.
+pub trait LightningDriver<'a> {
+    fn set_client(&self, client: &'a dyn LightningClient);
+
+    /// Start listening for lightning strikes. Strikes are reported via the
+    /// `LightningClient` callback.
+    ///
+    /// This function might return the following errors:
+    /// - `BUSY`: Indicates that the hardware is busy with an existing operation
+    ///   or initialisation/calibration.
+    /// - `ALREADY`: Indicates that the sensor is already listening.
+    /// - `NODEVICE`: Indicates that the sensor was not found or failed to
+    ///   initialise.
+    /// - `FAIL`: Indicates that there was a failure in communication.
+    fn enable(&self) -> Result<(), ErrorCode>;
+
+    /// Stop listening for lightning strikes.
+    ///
+    /// This function might return the following errors:
+    /// - `BUSY`: Indicates that the hardware is busy with an existing operation
+    ///   or initialisation/calibration.
+    /// - `ALREADY`: Indicates that the sensor is not listening.
+    /// - `FAIL`: Indicates that there was a failure in communication.
+    fn disable(&self) -> Result<(), ErrorCode>;
+}
+
+/// Client for receiving lightning strike events.
+pub trait LightningClient {
+    /// Called when a lightning strike has been detected.
+    ///
+    /// - `distance`: the estimated distance to the storm in kilometers.
+    ///   `Ok(None)` indicates the storm is out of the sensor's range. If there
+    ///   was an error enabling the sensor or reading the event this will be
+    ///   `Err(ErrorCode)`.
+    fn lightning_detected(&self, distance: Result<Option<u32>, ErrorCode>);
+}
