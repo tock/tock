@@ -11,7 +11,7 @@ use core::fmt::Write;
 pub mod mpu {
     use kernel::utilities::StaticRef;
 
-    pub type MPU = cortexm::mpu::MPU<16, 32>; // Cortex-M7 MPU has 16 regions
+    pub type MPU = cortexm::mpu::MPU<16, 32, true>; // Cortex-M7 MPU has 16 regions
 
     const MPU_BASE_ADDRESS: StaticRef<cortexm::mpu::MpuRegisters> =
         unsafe { StaticRef::new(0xE000ED90 as *const cortexm::mpu::MpuRegisters) };
