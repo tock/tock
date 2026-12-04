@@ -151,11 +151,13 @@ allboards boards:
 allcheck check:
 	@cargo check $(TOCK_CARGO_FLAGS)
 
+# TODO(https://github.com/tock/tock/issues/5122): Remove `--no-deps` once we
+# have migrated to tock-registers 2.0-dev.
 .PHONY: alldoc doc
 alldoc doc:
 	@for f in $(ALL_BOARDS);\
 		do echo "$$(tput bold)Documenting $$f";\
-		$(MAKE) -C "boards/$$f" doc || exit 1;\
+		TOCK_CARGO_FLAGS="--no-deps" $(MAKE) -C "boards/$$f" doc || exit 1;\
 		done
 
 .PHONY: allstack stack stack-analysis
