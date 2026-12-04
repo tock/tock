@@ -1346,6 +1346,41 @@ unsafe impl<const MAX_REGIONS: usize, P: TORUserPMP<MAX_REGIONS> + 'static>
         Ok(())
     }
 
+    fn allocate_app_code_region(
+        &self,
+        size: usize,
+        permissions: mpu::Permissions,
+        config: &mut Self::MpuConfig,
+    ) -> Result<(), ()> {
+        let app_region_num = config.app_memory_region.get().ok_or(())?;
+
+        // Find a free region slot.
+        let code_region_num = config
+            .regions
+            .iter()
+            .enumerate()
+            .find(|(_i, (pmpcfg, _, _))| *pmpcfg == TORUserPMPCFG::OFF)
+            .map(|(i, _)| i)
+            .ok_or(())?;
+
+        // The code region starts where the app memory region starts. Its end
+        // must be aligned to the PMP's address granularity and must not be
+        // past the end of the app memory region.
+        let (_, app_start, app_end) = config.regions[app_region_num];
+        let code_end = (app_start as usize).checked_add(size).ok_or(())?;
+        if size == 0 || !size.is_multiple_of(P::GRANULARITY) || code_end > app_end as usize {
+            return Err(());
+        }
+
+        // All checks passed, store the code region, move the start of the app
+        // memory region past it, and mark config as dirty.
+        config.regions[code_region_num] = (permissions.into(), app_start, code_end as *const u8);
+        config.regions[app_region_num].1 = code_end as *const u8;
+        config.is_dirty.set(true);
+
+        Ok(())
+    }
+
     unsafe fn configure_mpu(&self, config: &Self::MpuConfig) {
         if !self.last_configured_for.contains(&config.id) || config.is_dirty.get() {
             self.pmp.configure_pmp(&config.regions).unwrap();
@@ -1602,6 +1637,72 @@ pub mod tor_user_pmp_test {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn test_mpu_app_code_region() {
+        use crate::pmp::PMPUserMPU;
+        use kernel::platform::mpu::{MPU, Permissions};
+
+        let mpu: PMPUserMPU<8, MockTORUserPMP> = PMPUserMPU::new(MockTORUserPMP);
+        let mut config = mpu
+            .new_config()
+            .expect("Failed to allocate the first MPU config");
+
+        // There is no app memory region yet, so this should fail.
+        assert!(
+            mpu.allocate_app_code_region(0x1000, Permissions::ReadExecuteOnly, &mut config)
+                .is_err()
+        );
+
+        // App memory starts at 0xc0000000, and the first 0x10000000 bytes are
+        // accessible to the app.
+        mpu.allocate_app_memory_region(
+            0xc0000000 as *const u8,
+            0x20000000,
+            0x20000000,
+            0x10000000,
+            0x08000000,
+            Permissions::ReadWriteOnly,
+            &mut config,
+        )
+        .expect("Failed to allocate the app memory region");
+        let app = config.app_memory_region.get().unwrap();
+
+        // Empty, unaligned and too large code regions should fail.
+        for size in [0, 0x1002, 0x10000004] {
+            assert!(
+                mpu.allocate_app_code_region(size, Permissions::ReadExecuteOnly, &mut config)
+                    .is_err()
+            );
+        }
+
+        mpu.allocate_app_code_region(0x1000, Permissions::ReadExecuteOnly, &mut config)
+            .expect("Failed to allocate the code region");
+
+        // The code region takes the next free slot, and the app memory region
+        // now starts after it.
+        assert!(
+            config.regions[app + 1]
+                == (
+                    TORUserPMPCFG::from(Permissions::ReadExecuteOnly),
+                    0xc0000000 as *const u8,
+                    0xc0001000 as *const u8
+                )
+        );
+        assert!(config.regions[app].1 == 0xc0001000 as *const u8);
+
+        // Growing the app memory break only moves the end of the app memory
+        // region.
+        mpu.update_app_memory_region(
+            0xc8000000 as *const u8,
+            0xd8000000 as *const u8,
+            Permissions::ReadWriteOnly,
+            &mut config,
+        )
+        .expect("Failed to grow the app memory region");
+        assert!(config.regions[app].1 == 0xc0001000 as *const u8);
+        assert!(config.regions[app].2 == 0xc8000000 as *const u8);
     }
 }
 
