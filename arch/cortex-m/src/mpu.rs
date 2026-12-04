@@ -159,7 +159,7 @@ register_bitfields![u32,
 pub struct MPU<
     const NUM_REGIONS: usize,
     const MIN_REGION_SIZE: usize,
-    const HAS_TYPE_EXTENSION: bool,
+    const HAS_TYPE_EXTENSION: bool = true,
 > {
     /// MMIO reference to MPU registers.
     registers: StaticRef<MpuRegisters>,
@@ -207,12 +207,12 @@ impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TYPE_EXTE
 /// The cortex-m MPU has eight regions, all of which must be configured (though
 /// unused regions may be configured as disabled). This struct caches the result
 /// of region configuration calculation.
-pub struct CortexMConfig<const NUM_REGIONS: usize> {
+pub struct CortexMConfig<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool> {
     /// Unique ID for this configuration, assigned from a
     /// monotonically increasing counter in the MPU struct.
     id: NonZeroUsize,
     /// The computed region configuration for this process.
-    regions: [CortexMRegion; NUM_REGIONS],
+    regions: [CortexMRegion<HAS_TYPE_EXTENSIONS>; NUM_REGIONS],
     /// Has the configuration changed since the last time the this process
     /// configuration was written to hardware?
     is_dirty: Cell<bool>,
@@ -225,7 +225,9 @@ pub struct CortexMConfig<const NUM_REGIONS: usize> {
 /// needs.
 const APP_MEMORY_REGION_MAX_NUM: usize = 1;
 
-impl<const NUM_REGIONS: usize> fmt::Display for CortexMConfig<NUM_REGIONS> {
+impl<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool> fmt::Display
+    for CortexMConfig<NUM_REGIONS, HAS_TYPE_EXTENSIONS>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "\r\n Cortex-M MPU")?;
         for (i, region) in self.regions.iter().enumerate() {
@@ -279,7 +281,9 @@ impl<const NUM_REGIONS: usize> fmt::Display for CortexMConfig<NUM_REGIONS> {
     }
 }
 
-impl<const NUM_REGIONS: usize> CortexMConfig<NUM_REGIONS> {
+impl<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool>
+    CortexMConfig<NUM_REGIONS, HAS_TYPE_EXTENSIONS>
+{
     fn unused_region_number(&self) -> Option<usize> {
         for (number, region) in self.regions.iter().enumerate() {
             if number <= APP_MEMORY_REGION_MAX_NUM {
@@ -295,13 +299,13 @@ impl<const NUM_REGIONS: usize> CortexMConfig<NUM_REGIONS> {
 
 /// Struct storing configuration for a Cortex-M MPU region.
 #[derive(Copy, Clone)]
-pub struct CortexMRegion {
+pub struct CortexMRegion<const HAS_TYPE_EXTENSION: bool> {
     location: Option<(*const u8, usize)>,
     base_address: FieldValue<u32, RegionBaseAddress::Register>,
     attributes: FieldValue<u32, RegionAttributes::Register>,
 }
 
-impl PartialEq<mpu::Region> for CortexMRegion {
+impl<const HAS_TYPE_EXTENSION: bool> PartialEq<mpu::Region> for CortexMRegion<HAS_TYPE_EXTENSION> {
     fn eq(&self, other: &mpu::Region) -> bool {
         self.location.is_some_and(|(addr, size)| {
             core::ptr::eq(addr, other.start_address()) && size == other.size()
@@ -309,7 +313,7 @@ impl PartialEq<mpu::Region> for CortexMRegion {
     }
 }
 
-impl CortexMRegion {
+impl<const HAS_TYPE_EXTENSION: bool> CortexMRegion<HAS_TYPE_EXTENSION> {
     fn new(
         logical_start: *const u8,
         logical_size: usize,
@@ -318,8 +322,7 @@ impl CortexMRegion {
         region_num: usize,
         subregions: Option<(usize, usize)>,
         permissions: mpu::Permissions,
-        has_type_extension: bool,
-    ) -> Option<CortexMRegion> {
+    ) -> Option<Self> {
         // Logical size must be above minimum size for cortexM MPU regions and
         // and less than the size of the underlying physical region
         if logical_size < CORTEXM_MIN_REGION_SIZE || region_size < logical_size {
@@ -363,7 +366,7 @@ impl CortexMRegion {
             + access
             + execute;
 
-        if has_type_extension {
+        if HAS_TYPE_EXTENSION {
             // TEX=0b001, C=0, B=0: Normal memory, not cacheable.
             attributes += RegionAttributes::TEX.val(0b001);
         }
@@ -387,7 +390,7 @@ impl CortexMRegion {
         })
     }
 
-    fn empty(region_num: usize) -> CortexMRegion {
+    fn empty(region_num: usize) -> Self {
         CortexMRegion {
             location: None,
             base_address: RegionBaseAddress::VALID::UseRBAR
@@ -431,7 +434,7 @@ impl CortexMRegion {
 unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TYPE_EXTENSION: bool>
     mpu::MPU for MPU<NUM_REGIONS, MIN_REGION_SIZE, HAS_TYPE_EXTENSION>
 {
-    type MpuConfig = CortexMConfig<NUM_REGIONS>;
+    type MpuConfig = CortexMConfig<NUM_REGIONS, HAS_TYPE_EXTENSION>;
 
     fn enable_app_mpu(&self) {
         // Enable the MPU, disable it during HardFault/NMI handlers, and allow
@@ -591,7 +594,6 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TY
             region_num,
             subregions,
             permissions,
-            HAS_TYPE_EXTENSION,
         )?;
 
         config.regions[region_num] = region;
@@ -728,7 +730,6 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TY
             0,
             Some((0, num_enabled_subregions0 - 1)),
             permissions,
-            HAS_TYPE_EXTENSION,
         )?;
 
         // We cannot have a completely unused MPU region
@@ -743,7 +744,6 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TY
                 1,
                 Some((0, num_enabled_subregions1 - 1)),
                 permissions,
-                HAS_TYPE_EXTENSION,
             )?
         };
 
@@ -804,7 +804,6 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TY
             0,
             Some((0, num_enabled_subregions0 - 1)),
             permissions,
-            HAS_TYPE_EXTENSION,
         )
         .ok_or(())?;
 
@@ -819,7 +818,6 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TY
                 1,
                 Some((0, num_enabled_subregions1 - 1)),
                 permissions,
-                HAS_TYPE_EXTENSION,
             )
             .ok_or(())?
         };

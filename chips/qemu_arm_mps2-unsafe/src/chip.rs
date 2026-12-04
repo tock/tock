@@ -11,7 +11,7 @@ use kernel::platform::chip::InterruptService;
 
 use crate::addresses;
 
-pub type Mps2Mpu = cortexm::mpu::MPU<8, 32, true>;
+pub type Mps2Mpu = cortexm::mpu::MPU<8, 32>;
 
 pub struct QemuArmMps2Chip<'a, V: CortexMVariant, I: InterruptService + 'a> {
     mpu: Mps2Mpu,
