@@ -45,7 +45,7 @@ pub struct ProcessLoaderSequentialComponent<
     fault_policy: &'static dyn kernel::process::ProcessFaultPolicy,
     appid_policy: &'static dyn kernel::process_checker::AppIdPolicy,
     storage_policy: &'static dyn kernel::process::ProcessStandardStoragePermissionsPolicy<C, D>,
-    app_flash: &'static [u8],
+    app_flash: kernel::process::ProcessFlashRegion,
     app_memory: &'static mut [u8],
     proc_manage_cap: CAP,
 }
@@ -64,7 +64,7 @@ impl<
         fault_policy: &'static dyn kernel::process::ProcessFaultPolicy,
         appid_policy: &'static dyn kernel::process_checker::AppIdPolicy,
         storage_policy: &'static dyn kernel::process::ProcessStandardStoragePermissionsPolicy<C, D>,
-        app_flash: &'static [u8],
+        app_flash: kernel::process::ProcessFlashRegion,
         app_memory: &'static mut [u8],
         proc_manage_cap: CAP,
     ) -> Self {
