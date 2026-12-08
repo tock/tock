@@ -116,12 +116,12 @@ impl<'a, C: hil::usb::UsbController<'a>> Client<'a, C> {
         }
     }
 
-    fn alert_full(&'a self) {
+    fn alert_full(&self) {
         // Alert the controller that we now have data to send on the Bulk IN endpoint 1
         self.controller().endpoint_resume_in(1);
     }
 
-    fn alert_empty(&'a self) {
+    fn alert_empty(&self) {
         // In case we reported Delay before, alert the controller
         // that we can now receive data on the Bulk OUT endpoint 2
         if self.delayed_out.take() {
@@ -130,35 +130,45 @@ impl<'a, C: hil::usb::UsbController<'a>> Client<'a, C> {
     }
 
     #[inline]
-    fn controller(&'a self) -> &'a C {
+    fn controller(&self) -> &'a C {
         self.client_ctrl.controller()
     }
 
     #[inline]
-    fn buffer(&'a self, i: usize) -> &'a [AtomicU8; 8] {
+    fn buffer(&self, i: usize) -> &[AtomicU8; 8] {
         &self.buffers[i - 1].buf
+    }
+
+    /// Register the endpoint buffers with the controller. Call this once
+    /// immediately after `new()`, before the controller ever calls
+    /// `enable()`, since the controller retains these buffer references for
+    /// as long as they are in use.
+    pub fn setup(&'a self) {
+        self.client_ctrl.setup();
+        self.controller()
+            .endpoint_set_in_buffer(1, &self.buffers[0].buf);
+        self.controller()
+            .endpoint_set_out_buffer(2, &self.buffers[1].buf);
     }
 }
 
 impl<'a, C: hil::usb::UsbController<'a>> hil::usb::Client<'a> for Client<'a, C> {
-    fn enable(&'a self) {
+    fn enable(&self) {
         // Set up the default control endpoint
         self.client_ctrl.enable();
 
         // Set up a bulk-in endpoint for debugging
-        self.controller().endpoint_set_in_buffer(1, self.buffer(1));
         self.controller().endpoint_in_enable(TransferType::Bulk, 1);
 
         // Set up a bulk-out endpoint for debugging
-        self.controller().endpoint_set_out_buffer(2, self.buffer(2));
         self.controller().endpoint_out_enable(TransferType::Bulk, 2);
     }
 
-    fn attach(&'a self) {
+    fn attach(&self) {
         self.client_ctrl.attach();
     }
 
-    fn bus_reset(&'a self) {
+    fn bus_reset(&self) {
         // Should the client initiate reconfiguration here?
         // For now, the hardware layer does it.
 
@@ -170,31 +180,31 @@ impl<'a, C: hil::usb::UsbController<'a>> hil::usb::Client<'a> for Client<'a, C> 
     }
 
     /// Handle a Control Setup transaction
-    fn ctrl_setup(&'a self, endpoint: usize) -> hil::usb::CtrlSetupResult {
+    fn ctrl_setup(&self, endpoint: usize) -> hil::usb::CtrlSetupResult {
         self.client_ctrl.ctrl_setup(endpoint)
     }
 
     /// Handle a Control In transaction
-    fn ctrl_in(&'a self, endpoint: usize) -> hil::usb::CtrlInResult {
+    fn ctrl_in(&self, endpoint: usize) -> hil::usb::CtrlInResult {
         self.client_ctrl.ctrl_in(endpoint)
     }
 
     /// Handle a Control Out transaction
-    fn ctrl_out(&'a self, endpoint: usize, packet_bytes: u32) -> hil::usb::CtrlOutResult {
+    fn ctrl_out(&self, endpoint: usize, packet_bytes: u32) -> hil::usb::CtrlOutResult {
         self.client_ctrl.ctrl_out(endpoint, packet_bytes)
     }
 
-    fn ctrl_status(&'a self, endpoint: usize) {
+    fn ctrl_status(&self, endpoint: usize) {
         self.client_ctrl.ctrl_status(endpoint)
     }
 
     /// Handle the completion of a Control transfer
-    fn ctrl_status_complete(&'a self, endpoint: usize) {
+    fn ctrl_status_complete(&self, endpoint: usize) {
         self.client_ctrl.ctrl_status_complete(endpoint)
     }
 
     /// Handle a Bulk/Interrupt IN transaction
-    fn packet_in(&'a self, transfer_type: TransferType, endpoint: usize) -> hil::usb::InResult {
+    fn packet_in(&self, transfer_type: TransferType, endpoint: usize) -> hil::usb::InResult {
         match transfer_type {
             TransferType::Interrupt => {
                 debug!("interrupt_in({}) not implemented", endpoint);
@@ -226,7 +236,7 @@ impl<'a, C: hil::usb::UsbController<'a>> hil::usb::Client<'a> for Client<'a, C> 
 
     /// Handle a Bulk/Interrupt OUT transaction
     fn packet_out(
-        &'a self,
+        &self,
         transfer_type: TransferType,
         endpoint: usize,
         packet_bytes: u32,
@@ -267,7 +277,7 @@ impl<'a, C: hil::usb::UsbController<'a>> hil::usb::Client<'a> for Client<'a, C> 
         }
     }
 
-    fn packet_transmitted(&'a self, _endpoint: usize) {
+    fn packet_transmitted(&self, _endpoint: usize) {
         // Nothing to do.
     }
 }

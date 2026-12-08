@@ -113,6 +113,7 @@ impl<U: 'static + hil::usb::UsbController<'static>, A: 'static + Alarm<'static>>
             self.host_initiated_function,
         ));
         kernel::deferred_call::DeferredCallClient::register(cdc);
+        cdc.setup();
         self.usb.set_client(cdc);
         cdc_alarm.set_alarm_client(cdc);
 

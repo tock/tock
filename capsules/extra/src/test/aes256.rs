@@ -112,7 +112,7 @@ impl<'a, A: AES<'a, AES256> + AESECB> CapsuleTest for TestAES256Ecb<'a, A> {
 impl<'a, A: AES<'a, AES256> + AESECB> hil::symmetric_encryption::Client<'a>
     for TestAES256Ecb<'a, A>
 {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
         let step = self.step.get();
         let encrypting = is_encrypting(step);
         let in_place = is_in_place(step);
@@ -219,7 +219,7 @@ impl<'a, A: AES<'a, AES256> + AESCBC> CapsuleTest for TestAES256Cbc<'a, A> {
 impl<'a, A: AES<'a, AES256> + AESCBC> hil::symmetric_encryption::Client<'a>
     for TestAES256Cbc<'a, A>
 {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
         let step = self.step.get();
         let encrypting = is_encrypting(step);
         let in_place = is_in_place(step);
@@ -324,7 +324,7 @@ impl<'a, A: AES<'a, AES256> + AESCtr> CapsuleTest for TestAES256Ctr<'a, A> {
 impl<'a, A: AES<'a, AES256> + AESCtr> hil::symmetric_encryption::Client<'a>
     for TestAES256Ctr<'a, A>
 {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
         let step = self.step.get();
         let encrypting = is_encrypting(step);
         let in_place = is_in_place(step);

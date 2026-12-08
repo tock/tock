@@ -10,6 +10,7 @@
 
 use capsules_core::rng;
 use capsules_core::test::virtual_rng::TestRng;
+use kernel::hil::entropy::Entropy32;
 use kernel::hil::rng::Rng;
 use kernel::{debug, static_init};
 
@@ -19,6 +20,7 @@ pub unsafe fn run(trng: &'static nrf52840::trng::Trng) {
         rng::Entropy32ToRandom<'static, nrf52840::trng::Trng>,
         rng::Entropy32ToRandom::new(trng)
     );
+    trng.set_client(rng_obj);
 
     // Create virtual rng mux device
     let mux = static_init!(
@@ -39,6 +41,9 @@ pub unsafe fn run(trng: &'static nrf52840::trng::Trng) {
         capsules_core::virtualizers::virtual_rng::VirtualRngMasterDevice<'static>,
         capsules_core::virtualizers::virtual_rng::VirtualRngMasterDevice::new(mux)
     );
+    device1.setup();
+    device2.setup();
+    device3.setup();
 
     // Create independent tests for each device
     let test_device_1 = static_init!(TestRng<'static>, TestRng::new(1, device1));

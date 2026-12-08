@@ -128,6 +128,7 @@ impl<U: 'static + hil::usb::UsbController<'static>, CAP: MemoryAllocationCapabil
                 self.product_id,
                 self.strings,
             ));
+        keyboard_hid.setup();
         self.usb.set_client(keyboard_hid);
 
         let send_buffer = s.2.write([0; 64]);

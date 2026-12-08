@@ -28,6 +28,7 @@
 //! let virtual_flash = static_init!(
 //!     capsules_core::virtual_flash::FlashUser<'static, sam4l::flashcalw::FLASHCALW>,
 //!     capsules_core::virtual_flash::FlashUser::new(mux_flash));
+//! virtual_flash.setup();
 //! ```
 
 use core::cell::Cell;
@@ -163,13 +164,18 @@ impl<'a, F: hil::flash::Flash> FlashUser<'a, F> {
             client: OptionalCell::empty(),
         }
     }
+
+    /// Call this method immediately after `new()` to link this user to the
+    /// mux, otherwise this user's flash operations will not be serviced.
+    pub fn setup(&'a self) {
+        self.mux.users.push_head(self);
+    }
 }
 
 impl<'a, F: hil::flash::Flash, C: hil::flash::Client<Self>> hil::flash::HasClient<'a, C>
     for FlashUser<'a, F>
 {
     fn set_client(&self, client: &'a C) {
-        self.mux.users.push_head(self);
         self.client.set(client);
     }
 }

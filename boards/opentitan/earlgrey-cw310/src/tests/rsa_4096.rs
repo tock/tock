@@ -142,7 +142,7 @@ impl<'a> RsaTestCallback {
 
 impl<'a> Client<'a> for RsaTestCallback {
     fn mod_exponent_done(
-        &'a self,
+        &self,
         status: Result<bool, ErrorCode>,
         _message: &'static mut [u8],
         _modulus: &'static [u8],

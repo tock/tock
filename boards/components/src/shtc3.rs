@@ -85,6 +85,7 @@ impl<A: 'static + Alarm<'static>, I: 'static + i2c::I2CMaster<'static>> Componen
         let shtc3_i2c = static_buffer
             .1
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        shtc3_i2c.setup();
 
         let buffer = static_buffer.3.write([0; 6]);
 

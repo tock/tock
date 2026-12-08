@@ -225,6 +225,12 @@ impl<'a, I: i2c::I2CMaster<'a>, S: i2c::SMBusMaster<'a>> I2CDevice<'a, I, S> {
             client: OptionalCell::empty(),
         }
     }
+
+    /// Call this method immediately after `new()` to link this device to the
+    /// mux, otherwise this device's requests will not be serviced.
+    pub fn setup(&'a self) {
+        self.mux.i2c_devices.push_head(self);
+    }
 }
 
 impl<'a, I: i2c::I2CMaster<'a>, S: i2c::SMBusMaster<'a>> I2CClient for I2CDevice<'a, I, S> {
@@ -301,7 +307,6 @@ impl<'a, I: i2c::I2CMaster<'a>> i2c::I2CDevice<'a> for I2CDevice<'a, I> {
     }
 
     fn set_client(&self, client: &'a dyn I2CClient) {
-        self.mux.i2c_devices.push_head(self);
         self.client.set(client);
     }
 }
@@ -331,6 +336,12 @@ impl<'a, I: i2c::I2CMaster<'a>, S: i2c::SMBusMaster<'a>> SMBusDevice<'a, I, S> {
             next: ListLink::empty(),
             client: OptionalCell::empty(),
         }
+    }
+
+    /// Call this method immediately after `new()` to link this device to the
+    /// mux, otherwise this device's requests will not be serviced.
+    pub fn setup(&'a self) {
+        self.mux.smbus_devices.push_head(self);
     }
 }
 
@@ -410,7 +421,6 @@ impl<'a, I: i2c::I2CMaster<'a>, S: i2c::SMBusMaster<'a>> i2c::I2CDevice<'a>
     }
 
     fn set_client(&self, client: &'a dyn I2CClient) {
-        self.mux.smbus_devices.push_head(self);
         self.client.set(client);
     }
 }

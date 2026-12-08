@@ -96,6 +96,7 @@ impl<A: 'static + time::Alarm<'static>, I: 'static + i2c::I2CMaster<'static>> Co
 
     fn finalize(self, static_buffer: Self::StaticInput) -> Self::Output {
         let isl29035_i2c = static_buffer.1.write(I2CDevice::new(self.i2c_mux, 0x44));
+        isl29035_i2c.setup();
         let isl29035_i2c_buffer = static_buffer
             .2
             .write([0; capsules_extra::isl29035::BUF_LEN]);

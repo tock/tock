@@ -52,31 +52,31 @@ impl<'a, U: usb_hid::UsbHid<'a, [u8; 64]>> UsbHidDriver<'a, U> {
 
 impl<'a, U: usb_hid::UsbHid<'a, [u8; 64]>> usb_hid::UsbHid<'a, [u8; 64]> for UsbHidDriver<'a, U> {
     fn send_buffer(
-        &'a self,
+        &self,
         send: &'static mut [u8; 64],
     ) -> Result<usize, (ErrorCode, &'static mut [u8; 64])> {
         self.usb.send_buffer(send)
     }
 
-    fn send_cancel(&'a self) -> Result<&'static mut [u8; 64], ErrorCode> {
+    fn send_cancel(&self) -> Result<&'static mut [u8; 64], ErrorCode> {
         self.usb.send_cancel()
     }
 
     fn receive_buffer(
-        &'a self,
+        &self,
         recv: &'static mut [u8; 64],
     ) -> Result<(), (ErrorCode, &'static mut [u8; 64])> {
         self.usb.receive_buffer(recv)
     }
 
-    fn receive_cancel(&'a self) -> Result<&'static mut [u8; 64], ErrorCode> {
+    fn receive_cancel(&self) -> Result<&'static mut [u8; 64], ErrorCode> {
         self.usb.receive_cancel()
     }
 }
 
 impl<'a, U: usb_hid::UsbHid<'a, [u8; 64]>> usb_hid::Client<'a, [u8; 64]> for UsbHidDriver<'a, U> {
     fn packet_received(
-        &'a self,
+        &self,
         _result: Result<(), ErrorCode>,
         buffer: &'static mut [u8; 64],
         _endpoint: usize,
@@ -99,7 +99,7 @@ impl<'a, U: usb_hid::UsbHid<'a, [u8; 64]>> usb_hid::Client<'a, [u8; 64]> for Usb
     }
 
     fn packet_transmitted(
-        &'a self,
+        &self,
         _result: Result<(), ErrorCode>,
         buffer: &'static mut [u8; 64],
         _endpoint: usize,

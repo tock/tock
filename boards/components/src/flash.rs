@@ -76,6 +76,8 @@ impl<F: 'static + Flash + HasClient<'static, MuxFlash<'static, F>>> Component
     type Output = &'static FlashUser<'static, F>;
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
-        s.write(FlashUser::new(self.mux_flash))
+        let flash_user = s.write(FlashUser::new(self.mux_flash));
+        flash_user.setup();
+        flash_user
     }
 }

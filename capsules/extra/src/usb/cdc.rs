@@ -324,8 +324,20 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> CdcAcm<'a, U, A> {
     }
 
     #[inline]
-    fn buffer(&'a self, i: usize) -> &'a [AtomicU8; 64] {
+    fn buffer(&self, i: usize) -> &[AtomicU8; 64] {
         &self.buffers[i - 1].buf
+    }
+
+    /// Register the endpoint buffers with the controller. Call this once
+    /// immediately after `new()`, before the controller ever calls
+    /// `enable()`, since the controller retains these buffer references for
+    /// as long as they are in use.
+    pub fn setup(&'a self) {
+        self.client_ctrl.setup();
+        self.controller()
+            .endpoint_set_in_buffer(ENDPOINT_IN_NUM, &self.buffers[ENDPOINT_IN_NUM - 1].buf);
+        self.controller()
+            .endpoint_set_out_buffer(ENDPOINT_OUT_NUM, &self.buffers[ENDPOINT_OUT_NUM - 1].buf);
     }
 
     /// This is a helper function used to indicate successful uart transmission to
@@ -373,18 +385,15 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> CdcAcm<'a, U, A> {
 impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
     for CdcAcm<'a, U, A>
 {
-    fn enable(&'a self) {
+    fn enable(&self) {
         // Set up the default control endpoint
         self.client_ctrl.enable();
 
-        // Setup buffers for IN and OUT data transfer.
-        self.controller()
-            .endpoint_set_in_buffer(ENDPOINT_IN_NUM, self.buffer(ENDPOINT_IN_NUM));
+        // Enable IN and OUT data transfer. The endpoint buffers are
+        // registered once, in `setup()`.
         self.controller()
             .endpoint_in_enable(TransferType::Bulk, ENDPOINT_IN_NUM);
 
-        self.controller()
-            .endpoint_set_out_buffer(ENDPOINT_OUT_NUM, self.buffer(ENDPOINT_OUT_NUM));
         self.controller()
             .endpoint_out_enable(TransferType::Bulk, ENDPOINT_OUT_NUM);
 
@@ -396,12 +405,12 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
         );
     }
 
-    fn attach(&'a self) {
+    fn attach(&self) {
         self.client_ctrl.attach();
         self.state.set(State::Attached);
     }
 
-    fn bus_reset(&'a self) {
+    fn bus_reset(&self) {
         // We take a bus reset to mean the enumeration has finished.
         self.state.set(State::Enumerated);
     }
@@ -410,7 +419,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
     ///
     /// CDC uses special values here, and we can use these to know when a CDC
     /// client is connected or not.
-    fn ctrl_setup(&'a self, endpoint: usize) -> hil::usb::CtrlSetupResult {
+    fn ctrl_setup(&self, endpoint: usize) -> hil::usb::CtrlSetupResult {
         descriptors::SetupData::get(&self.client_ctrl.ctrl_buffer.buf).map(|setup_data| {
             let b_request = setup_data.request_code;
 
@@ -467,7 +476,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
     }
 
     /// Handle a Control In transaction
-    fn ctrl_in(&'a self, endpoint: usize) -> hil::usb::CtrlInResult {
+    fn ctrl_in(&self, endpoint: usize) -> hil::usb::CtrlInResult {
         if self.ctrl_state.get() == CtrlState::GetLineCoding {
             // Send back the default Line Coding descriptor.
             self.client_ctrl.prepare_ctrl_in(endpoint, |buf| {
@@ -479,7 +488,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
     }
 
     /// Handle a Control Out transaction
-    fn ctrl_out(&'a self, endpoint: usize, packet_bytes: u32) -> hil::usb::CtrlOutResult {
+    fn ctrl_out(&self, endpoint: usize, packet_bytes: u32) -> hil::usb::CtrlOutResult {
         // Check what state our Ctrl endpoint is in.
         if self.ctrl_state.get() == CtrlState::SetLineCoding {
             // We got a Ctrl SET_LINE_CODING setup, now we are getting the data.
@@ -507,12 +516,12 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
         self.client_ctrl.ctrl_out(endpoint, packet_bytes)
     }
 
-    fn ctrl_status(&'a self, endpoint: usize) {
+    fn ctrl_status(&self, endpoint: usize) {
         self.client_ctrl.ctrl_status(endpoint)
     }
 
     /// Handle the completion of a Control transfer
-    fn ctrl_status_complete(&'a self, endpoint: usize) {
+    fn ctrl_status_complete(&self, endpoint: usize) {
         self.ctrl_state.set(CtrlState::Idle);
 
         // Here we check to see if we just got connected to a CDC client. If so,
@@ -544,7 +553,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
     /// `hil::usb::InResult::Delay` from this function. That means we can use
     /// this as a callback to mean that the transmission finished by waiting
     /// until this function is called when we don't have anything left to send.
-    fn packet_in(&'a self, transfer_type: TransferType, endpoint: usize) -> hil::usb::InResult {
+    fn packet_in(&self, transfer_type: TransferType, endpoint: usize) -> hil::usb::InResult {
         match transfer_type {
             TransferType::Bulk => {
                 self.tx_buffer
@@ -600,7 +609,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
 
     /// Handle a Bulk/Interrupt OUT transaction
     fn packet_out(
-        &'a self,
+        &self,
         transfer_type: TransferType,
         endpoint: usize,
         packet_bytes: u32,
@@ -655,7 +664,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
         }
     }
 
-    fn packet_transmitted(&'a self, _endpoint: usize) {
+    fn packet_transmitted(&self, _endpoint: usize) {
         // Check if more to send.
         self.tx_buffer.take().map(|tx_buf| {
             // Check if we have any bytes to send.

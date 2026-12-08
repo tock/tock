@@ -293,10 +293,7 @@ impl<'a> Hasher<'a, 8> for SipHasher24<'a> {
         Ok(length)
     }
 
-    fn run(
-        &'a self,
-        digest: &'static mut [u8; 8],
-    ) -> Result<(), (ErrorCode, &'static mut [u8; 8])> {
+    fn run(&self, digest: &'static mut [u8; 8]) -> Result<(), (ErrorCode, &'static mut [u8; 8])> {
         let mut hasher = self.hasher.get();
 
         let b: u64 = ((hasher.length as u64 & 0xff) << 56) | hasher.tail;

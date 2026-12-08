@@ -66,6 +66,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Hts221Component<I> {
         let hts221_i2c = static_buffer
             .0
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        hts221_i2c.setup();
         let buffer = static_buffer.1.write([0; 17]);
         let hts221 = static_buffer.2.write(Hts221::new(hts221_i2c, buffer));
 

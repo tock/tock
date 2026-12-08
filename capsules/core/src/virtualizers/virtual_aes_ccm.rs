@@ -211,7 +211,7 @@ impl<'a, A: AES<'a, AES128> + AESCtr + AESCBC + AESECB> DeferredCallClient for M
 impl<'a, A: AES<'a, AES128> + AESCtr + AESCBC + AESECB> symmetric_encryption::Client<'a>
     for MuxAES128CCM<'a, A>
 {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
         if self.inflight.is_none() {
             self.client.map(move |client| {
                 client.crypt_done(source, dest);
