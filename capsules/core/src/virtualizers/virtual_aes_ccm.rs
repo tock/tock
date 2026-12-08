@@ -731,7 +731,7 @@ impl<'a, A: AES<'a, AES128> + AESCtr + AESCBC + AESECB> symmetric_encryption::AE
         self.aes.disable();
     }
 
-    fn set_client(&'a self, client: &'a dyn symmetric_encryption::Client<'a>) {
+    fn set_client(&self, client: &'a dyn symmetric_encryption::Client<'a>) {
         self.mux.client.set(client);
     }
 

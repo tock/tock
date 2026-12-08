@@ -229,7 +229,7 @@ impl<'a, A: AES<'a, AES128> + AESCtr + AESCBC + AESECB + AESCCM<'a, AES128>>
         self.aes.disable();
     }
 
-    fn set_client(&'a self, client: &'a dyn symmetric_encryption::Client<'a>) {
+    fn set_client(&self, client: &'a dyn symmetric_encryption::Client<'a>) {
         self.client.set(client);
     }
 
@@ -263,7 +263,7 @@ impl<'a, A: AES<'a, AES128> + AESCtr + AESCBC + AESECB + AESCCM<'a, AES128>>
 impl<'a, A: AES<'a, AES128> + AESCtr + AESCBC + AESECB + AESCCM<'a, AES128> + AESCCM<'a, AES128>>
     symmetric_encryption::AESCCM<'a, AES128> for Aes128Gcm<'a, A>
 {
-    fn set_client(&'a self, client: &'a dyn symmetric_encryption::CCMClient) {
+    fn set_client(&self, client: &'a dyn symmetric_encryption::CCMClient) {
         self.ccm_client.set(client);
     }
 

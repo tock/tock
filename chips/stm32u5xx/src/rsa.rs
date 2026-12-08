@@ -307,7 +307,7 @@ fn get_bitlen(data: &[u8]) -> u32 {
 }
 
 impl<'a> RsaCryptoBase<'a> for Pka<'a> {
-    fn set_client(&'a self, client: &'a dyn Client<'a>) {
+    fn set_client(&self, client: &'a dyn Client<'a>) {
         self.client.set(client);
     }
 

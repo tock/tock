@@ -224,7 +224,7 @@ impl<
     C: hil::flash::Client<Pflash<'a, WORDS, PAGE_WORDS, P>>,
 > hil::flash::HasClient<'a, C> for Pflash<'a, WORDS, PAGE_WORDS, P>
 {
-    fn set_client(&'a self, client: &'a C) {
+    fn set_client(&self, client: &'a C) {
         self.client.set(client);
     }
 }

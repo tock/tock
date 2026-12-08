@@ -168,7 +168,7 @@ impl<'a, F: hil::flash::Flash> FlashUser<'a, F> {
 impl<'a, F: hil::flash::Flash, C: hil::flash::Client<Self>> hil::flash::HasClient<'a, C>
     for FlashUser<'a, F>
 {
-    fn set_client(&'a self, client: &'a C) {
+    fn set_client(&self, client: &'a C) {
         self.mux.users.push_head(self);
         self.client.set(client);
     }

@@ -167,7 +167,7 @@ impl<'a> Rng<'a> for VirtualRngMasterDevice<'a> {
         )
     }
 
-    fn set_client(&'a self, client: &'a dyn Client) {
+    fn set_client(&self, client: &'a dyn Client) {
         self.mux.devices.push_head(self);
 
         // Set client to handle callbacks for current device

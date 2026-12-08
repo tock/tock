@@ -37,7 +37,7 @@ impl<'a> VirtualMuxAccel<'a> {
         }
     }
 
-    pub fn set_client(&'a self, client: &'a dyn Client<'a>) {
+    pub fn set_client(&self, client: &'a dyn Client<'a>) {
         self.client.set(client);
     }
 

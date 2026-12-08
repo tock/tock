@@ -214,7 +214,7 @@ impl<'a> entropy::Entropy32<'a> for Trng<'a> {
         Err(ErrorCode::FAIL)
     }
 
-    fn set_client(&'a self, client: &'a dyn entropy::Client32) {
+    fn set_client(&self, client: &'a dyn entropy::Client32) {
         self.client.set(client);
     }
 }

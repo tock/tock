@@ -227,13 +227,13 @@ it does so, each of these client set methods MUST be marked
 pub trait DigestDataHash<'a, const L: usize>: DigestData<'a, L> + DigestHash<'a, L> {
     /// Set the client instance which will receive `hash_done()` and
     /// `add_data_done()` callbacks.
-    fn set_client(&'a self, client: &'a dyn ClientDataHash<L>);
+    fn set_client(&self, client: &'a dyn ClientDataHash<L>);
 }
 
 pub trait DigestDataVerify<'a, const L: usize>: DigestData<'a, L> + DigestVerify<'a, L> {
     /// Set the client instance which will receive `verify_done()` and
     /// `add_data_done()` callbacks.
-    fn set_client(&'a self, client: &'a dyn ClientDataVerify<L>);
+    fn set_client(&self, client: &'a dyn ClientDataVerify<L>);
 }
 
 pub trait Digest<'a, const L: usize>:
@@ -241,7 +241,7 @@ pub trait Digest<'a, const L: usize>:
 {
     /// Set the client instance which will receive `hash_done()`,
     /// `add_data_done()` and `verification_done()` callbacks.
-    fn set_client(&'a self, client: &'a dyn Client<'a, L>);
+    fn set_client(&self, client: &'a dyn Client<'a, L>);
 }
 ```
 

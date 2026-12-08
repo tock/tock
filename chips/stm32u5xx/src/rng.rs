@@ -176,7 +176,7 @@ impl<'a, const CR_CFG: u32, const HTCR_CFG: u32, const NSCR_CFG: u32> Entropy32<
         Ok(())
     }
 
-    fn set_client(&'a self, client: &'a dyn kernel::hil::entropy::Client32) {
+    fn set_client(&self, client: &'a dyn kernel::hil::entropy::Client32) {
         self.client.set(client);
     }
 }

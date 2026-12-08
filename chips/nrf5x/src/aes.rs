@@ -285,7 +285,7 @@ impl<'a> kernel::hil::symmetric_encryption::AES<'a, AES128> for AesECB<'a> {
         self.disable_interrupts();
     }
 
-    fn set_client(&'a self, client: &'a dyn symmetric_encryption::Client<'a>) {
+    fn set_client(&self, client: &'a dyn symmetric_encryption::Client<'a>) {
         self.client.set(client);
     }
 
@@ -389,7 +389,7 @@ impl kernel::hil::symmetric_encryption::AESCBC for AesECB<'_> {
 //TODO: replace this placeholder with a proper implementation of the AES system
 impl<'a> kernel::hil::symmetric_encryption::AESCCM<'a, AES128> for AesECB<'a> {
     /// Set the client instance which will receive `crypt_done()` callbacks
-    fn set_client(&'a self, _client: &'a dyn kernel::hil::symmetric_encryption::CCMClient) {}
+    fn set_client(&self, _client: &'a dyn kernel::hil::symmetric_encryption::CCMClient) {}
 
     /// Set the key to be used for CCM encryption
     fn set_key(&self, _key: &[u8]) -> Result<(), ErrorCode> {

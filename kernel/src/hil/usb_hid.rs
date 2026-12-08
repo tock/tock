@@ -24,7 +24,7 @@ pub trait Client<'a, T: UsbHidType> {
     /// `CANCEL` if a receive was cancelled by `receive_cancel()` but the
     /// callback still occurred. See `receive_cancel()` for more details.
     fn packet_received(
-        &'a self,
+        &self,
         result: Result<(), ErrorCode>,
         buffer: &'static mut T,
         endpoint: usize,
@@ -38,7 +38,7 @@ pub trait Client<'a, T: UsbHidType> {
     /// but the callback still occurred. See `send_cancel()` for more
     /// details.
     fn packet_transmitted(
-        &'a self,
+        &self,
         result: Result<(), ErrorCode>,
         buffer: &'static mut T,
         endpoint: usize,
@@ -59,7 +59,7 @@ pub trait UsbHid<'a, T: UsbHidType> {
     ///
     /// On success returns the length of data to be sent.
     /// On failure returns an error code and the buffer passed in.
-    fn send_buffer(&'a self, send: &'static mut T) -> Result<usize, (ErrorCode, &'static mut T)>;
+    fn send_buffer(&self, send: &'static mut T) -> Result<usize, (ErrorCode, &'static mut T)>;
 
     /// Cancels a send called by `send_buffer()`.
     /// If `send_cancel()` successfully cancels a send transaction
@@ -74,7 +74,7 @@ pub trait UsbHid<'a, T: UsbHidType> {
     /// `Err(BUSY)` and the callback will still occur.
     /// Note that unless the transaction completes the callback will
     /// indicate a result of `CANCEL`.
-    fn send_cancel(&'a self) -> Result<&'static mut T, ErrorCode>;
+    fn send_cancel(&self) -> Result<&'static mut T, ErrorCode>;
 
     /// Sets the buffer for received data to be stored and enables receive
     /// transactions. Once this is called the implementation will enable
@@ -90,7 +90,7 @@ pub trait UsbHid<'a, T: UsbHidType> {
     ///
     /// On success returns nothing.
     /// On failure returns an error code and the buffer passed in.
-    fn receive_buffer(&'a self, recv: &'static mut T) -> Result<(), (ErrorCode, &'static mut T)>;
+    fn receive_buffer(&self, recv: &'static mut T) -> Result<(), (ErrorCode, &'static mut T)>;
 
     /// Cancels a receive called by `receive_buffer()`.
     /// If `receive_cancel()` successfully cancels a receive transaction
@@ -105,5 +105,5 @@ pub trait UsbHid<'a, T: UsbHidType> {
     /// `Err(BUSY)` and the callback will still occur.
     /// Note that unless the transaction completes the callback will
     /// indicate a result of `CANCEL`.
-    fn receive_cancel(&'a self) -> Result<&'static mut T, ErrorCode>;
+    fn receive_cancel(&self) -> Result<&'static mut T, ErrorCode>;
 }

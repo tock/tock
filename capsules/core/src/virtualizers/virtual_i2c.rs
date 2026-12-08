@@ -300,7 +300,7 @@ impl<'a, I: i2c::I2CMaster<'a>> i2c::I2CDevice<'a> for I2CDevice<'a, I> {
         }
     }
 
-    fn set_client(&'a self, client: &'a dyn I2CClient) {
+    fn set_client(&self, client: &'a dyn I2CClient) {
         self.mux.i2c_devices.push_head(self);
         self.client.set(client);
     }
@@ -409,7 +409,7 @@ impl<'a, I: i2c::I2CMaster<'a>, S: i2c::SMBusMaster<'a>> i2c::I2CDevice<'a>
         }
     }
 
-    fn set_client(&'a self, client: &'a dyn I2CClient) {
+    fn set_client(&self, client: &'a dyn I2CClient) {
         self.mux.smbus_devices.push_head(self);
         self.client.set(client);
     }

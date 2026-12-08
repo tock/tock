@@ -177,7 +177,7 @@ impl<'a, U: hil::usb::UsbController<'a>> CtapHid<'a, U> {
         self.client_ctrl.controller()
     }
 
-    pub fn set_client(&'a self, client: &'a dyn hil::usb_hid::Client<'a, [u8; 64]>) {
+    pub fn set_client(&self, client: &'a dyn hil::usb_hid::Client<'a, [u8; 64]>) {
         self.client.set(client);
     }
 }
