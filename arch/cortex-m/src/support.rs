@@ -199,7 +199,7 @@ macro_rules! __linker_symbol_ptr {
         // in a link-time error if the specified symbols cannot be resolved.
         unsafe {
             ::core::arch::asm!(
-                ::core::concat!("ldr {address_reg}, ", $linker_sym),
+                ::core::concat!("ldr {address_reg}, =", $linker_sym),
                 address_reg = out(reg) address,
                 options(pure, readonly, nostack, preserves_flags),
             );
