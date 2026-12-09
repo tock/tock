@@ -9,21 +9,27 @@
 use core::fmt::Write;
 
 pub mod mpu {
-    use kernel::utilities::StaticRef;
+    use tock_registers_v0::Mmio32;
 
     pub type MPU = cortexm::mpu::MPU<8, 256>;
 
-    const MPU_BASE_ADDRESS: StaticRef<cortexm::mpu::MpuRegisters> =
-        unsafe { StaticRef::new(0xE000ED90 as *const cortexm::mpu::MpuRegisters) };
+    const MPU_BASE_ADDRESS: usize = 0xE000ED90;
 
     /// Create a new MPU for the Cortex-M0+ hardware.
     ///
     /// # Safety
     ///
-    /// Callers must ensure the hardware is a valid Cortex-M0+ chip and that the
-    /// MPU hardware exists to enforce memory protection.
+    /// 1. Callers must ensure the hardware is a valid Cortex-M0+ chip and that
+    ///    the MPU hardware exists to enforce memory protection.
+    /// 2. No code other than the returned MPU may access the MPU's registers.
     pub unsafe fn new() -> MPU {
-        unsafe { MPU::new(MPU_BASE_ADDRESS) }
+        let mmio = Mmio32::from_addr(MPU_BASE_ADDRESS);
+        // Safety:
+        // 1. The caller has guaranteed that this is a valid Cortex-M0+, and
+        //    MPU_BASE_ADDRESS is the address of a valid MPU on that chip.
+        // 2. The caller guaranteed that no other code accesses the MPU's
+        //    registers.
+        unsafe { MPU::new(mmio) }
     }
 }
 

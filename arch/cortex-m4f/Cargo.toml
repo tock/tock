@@ -12,6 +12,7 @@ edition = "2024"
 kernel = { path = "../../kernel" }
 cortexm = { path = "../cortex-m" }
 cortexv7m = { path = "../cortex-v7m" }
+tock-registers-v0 = { features = ["register_types"], workspace = true }
 
 [lints]
 workspace = true
