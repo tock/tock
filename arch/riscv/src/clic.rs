@@ -4,88 +4,100 @@
 
 //! Core Local Interrupt Control peripheral driver.
 
-use kernel::utilities::StaticRef;
-use tock_registers_v0::interfaces::{Readable, Writeable};
-use tock_registers_v0::register_bitfields;
-use tock_registers_v0::registers::ReadWrite;
+use clic_registers::Interface as _;
+use int_enable_registers::Interface as _;
+use int_pend_registers::Interface as _;
+use tock_registers_v0::{
+    Mmio32, Mmio64, Read, RegisterArray, Write, register_bitfields, register_map,
+};
 
-/// CLIC Hart Specific Region
-#[repr(C)]
-struct ClicRegisters {
-    /// CLIC Interrupt Pending Registers
-    clicintip: IntPendRegisters,
-    /// CLIC Interrupt Enable Registers
-    clicintie: IntEnableRegisters,
-    /// CLIC Interrupt Configuration Registers
-    clicintcfg: IntConfigRegisters,
-    /// CLIC Configuration Registers
-    cliccfg: ConfigRegisters,
+register_map! {
+    #![buses(Mmio32, Mmio64)]
+    /// CLIC Hart Specific Region
+    pub clic_registers {
+        /// CLIC Interrupt Pending Registers
+        0 => clicintip: int_pend_registers,
+        /// CLIC Interrupt Enable Registers
+        1024 => clicintie: int_enable_registers,
+        /// CLIC Interrupt Configuration Registers
+        2048 => clicintcfg: int_config_registers,
+        /// CLIC Configuration Registers
+        3072 => cliccfg: config_registers,
+    }
 }
 
-/// Interrupt Pending Registers
-#[repr(C)]
-struct IntPendRegisters {
-    _reserved0: [u8; 3],
-    /// Machine Software Interrupt
-    msip: ReadWrite<u8, intpend::Register>,
-    _reserved1: [u8; 3],
-    /// Machine Timer Interrupt
-    mtip: ReadWrite<u8, intpend::Register>,
-    _reserved2: [u8; 3],
-    /// Machine External Interrupt
-    meip: ReadWrite<u8, intpend::Register>,
-    /// CLIC Software Interrupt
-    csip: ReadWrite<u8, intpend::Register>,
-    _reserved3: [u8; 3],
-    /// Local Interrupt 0-127
-    localintpend: [ReadWrite<u8, intpend::Register>; 128],
-    _reserved4: [u8; 880],
+register_map! {
+    #![buses(Mmio32, Mmio64)]
+    /// Interrupt Pending Registers
+    int_pend_registers {
+        0 => _: 3,
+        /// Machine Software Interrupt
+        3 => msip: intpend::Register { Read, Write },
+        4 => _: 3,
+        /// Machine Timer Interrupt
+        7 => mtip: intpend::Register { Read, Write },
+        8 => _: 3,
+        /// Machine External Interrupt
+        11 => meip: intpend::Register { Read, Write },
+        /// CLIC Software Interrupt
+        12 => csip: intpend::Register { Read, Write },
+        13 => _: 3,
+        /// Local Interrupt 0-127
+        16 => localintpend: [intpend::Register; 128] { Read, Write },
+        144 => _: 880,
+    }
 }
 
-/// Interrupt Enable Registers
-#[repr(C)]
-struct IntEnableRegisters {
-    _reserved0: [u8; 3],
-    /// Machine Software Interrupt
-    msip: ReadWrite<u8, inten::Register>,
-    _reserved1: [u8; 3],
-    /// Machine Timer Interrupt
-    mtip: ReadWrite<u8, inten::Register>,
-    _reserved2: [u8; 3],
-    /// Machine External Interrupt
-    meip: ReadWrite<u8, inten::Register>,
-    /// CLIC Software Interrupt
-    csip: ReadWrite<u8, inten::Register>,
-    _reserved3: [u8; 3],
-    /// Local Interrupt 0-127
-    localint: [ReadWrite<u8, inten::Register>; 128],
-    _reserved4: [u8; 880],
+register_map! {
+    #![buses(Mmio32, Mmio64)]
+    /// Interrupt Enable Registers
+    int_enable_registers {
+        0 => _: 3,
+        /// Machine Software Interrupt
+        3 => msip: inten::Register { Read, Write },
+        4 => _: 3,
+        /// Machine Timer Interrupt
+        7 => mtip: inten::Register { Read, Write },
+        8 => _: 3,
+        /// Machine External Interrupt
+        11 => meip: inten::Register { Read, Write },
+        /// CLIC Software Interrupt
+        12 => csip: inten::Register { Read, Write },
+        13 => _: 3,
+        /// Local Interrupt 0-127
+        16 => localint: [inten::Register; 128] { Read, Write },
+        144 => _: 880,
+    }
 }
 
-/// Interrupt Configuration Registers
-#[repr(C)]
-struct IntConfigRegisters {
-    _reserved0: [u8; 3],
-    /// Machine Software Interrupt
-    msip: ReadWrite<u8, intcon::Register>,
-    _reserved1: [u8; 3],
-    /// Machine Timer Interrupt
-    mtip: ReadWrite<u8, intcon::Register>,
-    _reserved2: [u8; 3],
-    /// Machine External Interrupt
-    meip: ReadWrite<u8, intcon::Register>,
-    /// CLIC Software Interrupt
-    csip: ReadWrite<u8, intcon::Register>,
-    _reserved3: [u8; 3],
-    /// Local Interrupt 0-127
-    localint: [ReadWrite<u8, intcon::Register>; 128],
-    _reserved4: [u8; 880],
+register_map! {
+    #![buses(Mmio32, Mmio64)]
+    /// Interrupt Configuration Registers
+    int_config_registers {
+        0 => _: 3,
+        /// Machine Software Interrupt
+        3 => msip: intcon::Register { Read, Write },
+        4 => _: 3,
+        /// Machine Timer Interrupt
+        7 => mtip: intcon::Register { Read, Write },
+        8 => _: 3,
+        /// Machine External Interrupt
+        11 => meip: intcon::Register { Read, Write },
+        /// CLIC Software Interrupt
+        12 => csip: intcon::Register { Read, Write },
+        13 => _: 3,
+        /// Local Interrupt 0-127
+        16 => localint: [intcon::Register; 128] { Read, Write },
+        144 => _: 880,
+    }
 }
 
-/// Configuration Register
-#[repr(C)]
-struct ConfigRegisters {
-    cliccfg: ReadWrite<u8, conreg::Register>,
+register_map! {
+    #![buses(Mmio32, Mmio64)]
+    /// Configuration Register
+    config_registers {
+        0 => cliccfg: conreg::Register { Read, Write },
+    }
 }
 
 register_bitfields![u8,
@@ -117,11 +129,10 @@ register_bitfields![u8,
     ]
 ];
 
-const CLIC_BASE: StaticRef<ClicRegisters> =
-    unsafe { StaticRef::new(0x0280_0000 as *const ClicRegisters) };
+const CLIC_BASE: usize = 0x0280_0000;
 
-pub struct Clic {
-    registers: StaticRef<ClicRegisters>,
+pub struct Clic<R: clic_registers::Interface> {
+    registers: R,
 
     /// A 32 bit long bit-vector of interrupts that are actually used on this
     /// platform. This is needed because disabled interrupts can still set their
@@ -136,22 +147,52 @@ pub struct Clic {
     in_use_interrupts: u64,
 }
 
-impl Clic {
-    pub const fn new(in_use_interrupts: u64) -> Clic {
-        Clic {
-            registers: CLIC_BASE,
-            in_use_interrupts,
+macro_rules! new_impl {
+    (#[$arch_comment:meta] $mmio:ident) => {
+        impl Clic<clic_registers::Real<$mmio>> {
+            /// Safety:
+            /// 1. This must be a
+            #[$arch_comment]
+            ///    RISC-V system in kernelspace.
+            /// 2. Nothing other than the returned object and disable_interrupt
+            ///    interacts with this CLIC.
+            pub const unsafe fn new(in_use_interrupts: u64) -> Self {
+                let mmio = $mmio::from_addr(CLIC_BASE);
+                Self {
+                    // Safety:
+                    // 1. The caller guaranteed this system has the correct bus
+                    //    width. It is a RISC-V system in kernelspace, so
+                    //    CLIC_BASE points to a CLIC.
+                    // 2. clic_registers was defined correctly.
+                    // 3. The only other thing that can interact with the CLIC
+                    //    is disable_interrupt, which cannot cause UB.
+                    registers: unsafe { clic_registers::Real::new(mmio) },
+                    in_use_interrupts,
+                }
+            }
         }
-    }
+    };
+}
 
+new_impl! {
+    /// 32-bit
+    Mmio32
+}
+new_impl! {
+    /// 64-bit
+    Mmio64
+}
+
+impl<R: clic_registers::Interface> Clic<R> {
     /// Clear all pending interrupts.
     pub fn clear_all_pending(&self) {
-        self.registers.clicintip.msip.write(intpend::IntPend::CLEAR);
-        self.registers.clicintip.mtip.write(intpend::IntPend::CLEAR);
-        self.registers.clicintip.meip.write(intpend::IntPend::CLEAR);
-        self.registers.clicintip.csip.write(intpend::IntPend::CLEAR);
+        let clicintip = self.registers.clicintip();
+        clicintip.msip().write(intpend::IntPend::CLEAR);
+        clicintip.mtip().write(intpend::IntPend::CLEAR);
+        clicintip.meip().write(intpend::IntPend::CLEAR);
+        clicintip.csip().write(intpend::IntPend::CLEAR);
 
-        for pending in self.registers.clicintip.localintpend.iter() {
+        for pending in (0..).map_while(|i| clicintip.localintpend().get(i)) {
             pending.write(intpend::IntPend::CLEAR);
         }
     }
@@ -161,17 +202,18 @@ impl Clic {
     /// The CLIC allows disabled interrupts to still set the pending bit. Therefore
     /// we have to be very careful about which interrupts we check.
     pub fn enable_all(&self) {
+        let clicintie = self.registers.clicintie();
         if self.in_use_interrupts & (1 << 3) > 0 {
-            self.registers.clicintie.msip.write(inten::IntEn::SET);
+            clicintie.msip().write(inten::IntEn::SET);
         } else if self.in_use_interrupts & (1 << 7) > 0 {
-            self.registers.clicintie.mtip.write(inten::IntEn::SET);
+            clicintie.mtip().write(inten::IntEn::SET);
         } else if self.in_use_interrupts & (1 << 11) > 0 {
-            self.registers.clicintie.meip.write(inten::IntEn::SET);
+            clicintie.meip().write(inten::IntEn::SET);
         } else if self.in_use_interrupts & (1 << 12) > 0 {
-            self.registers.clicintie.csip.write(inten::IntEn::SET);
+            clicintie.csip().write(inten::IntEn::SET);
         }
 
-        for (i, enable) in self.registers.clicintie.localint.iter().enumerate() {
+        for (i, enable) in (0..).map_while(|i| Some((i, clicintie.localint().get(i)?))) {
             if self.in_use_interrupts & (1 << (i + 16)) > 0 {
                 enable.write(inten::IntEn::SET);
             }
@@ -182,36 +224,38 @@ impl Clic {
     // is how we check which interrupts need to be serviced, this just prevents
     // the interrupt from re-firing until the kernel is able to service it.
     pub fn disable_pending(&self) {
+        let clicintie = self.registers.clicintie();
+        let clicintip = self.registers.clicintip();
         // Do all of the non-local interrupts.
-        if self.registers.clicintip.msip.is_set(intpend::IntPend) {
-            self.registers.clicintie.msip.write(inten::IntEn::CLEAR);
-        } else if self.registers.clicintip.mtip.is_set(intpend::IntPend) {
-            self.registers.clicintie.mtip.write(inten::IntEn::CLEAR);
-        } else if self.registers.clicintip.meip.is_set(intpend::IntPend) {
-            self.registers.clicintie.meip.write(inten::IntEn::CLEAR);
-        } else if self.registers.clicintip.csip.is_set(intpend::IntPend) {
-            self.registers.clicintie.csip.write(inten::IntEn::CLEAR);
+        if clicintip.msip().is_set(intpend::IntPend) {
+            clicintie.msip().write(inten::IntEn::CLEAR);
+        } else if clicintip.mtip().is_set(intpend::IntPend) {
+            clicintie.mtip().write(inten::IntEn::CLEAR);
+        } else if clicintip.meip().is_set(intpend::IntPend) {
+            clicintie.meip().write(inten::IntEn::CLEAR);
+        } else if clicintip.csip().is_set(intpend::IntPend) {
+            clicintie.csip().write(inten::IntEn::CLEAR);
         }
 
         // Iterate through all interrupts. If the interrupt is enabled and it
         // is pending then disable the interrupt.
-        for (i, pending) in self.registers.clicintip.localintpend.iter().enumerate() {
-            if pending.is_set(intpend::IntPend)
-                && self.registers.clicintie.localint[i].is_set(inten::IntEn)
-            {
-                self.registers.clicintie.localint[i].write(inten::IntEn::CLEAR);
+        for (i, pending) in (0..).map_while(|i| Some((i, clicintip.localintpend().get(i)?))) {
+            let localint_i = clicintie.localint().get(i).unwrap();
+            if pending.is_set(intpend::IntPend) && localint_i.is_set(inten::IntEn) {
+                localint_i.write(inten::IntEn::CLEAR);
             }
         }
     }
 
     /// Disable all interrupts.
     pub fn disable_all(&self) {
-        self.registers.clicintie.msip.write(inten::IntEn::CLEAR);
-        self.registers.clicintie.mtip.write(inten::IntEn::CLEAR);
-        self.registers.clicintie.meip.write(inten::IntEn::CLEAR);
-        self.registers.clicintie.csip.write(inten::IntEn::CLEAR);
+        let clicintie = self.registers.clicintie();
+        clicintie.msip().write(inten::IntEn::CLEAR);
+        clicintie.mtip().write(inten::IntEn::CLEAR);
+        clicintie.meip().write(inten::IntEn::CLEAR);
+        clicintie.csip().write(inten::IntEn::CLEAR);
 
-        for enable in self.registers.clicintie.localint.iter() {
+        for enable in (0..).map_while(|i| clicintie.localint().get(i)) {
             enable.write(inten::IntEn::CLEAR);
         }
     }
@@ -219,25 +263,23 @@ impl Clic {
     /// Get the index (0-256) of the lowest number pending interrupt, or `None` if
     /// none is pending.
     pub fn next_pending(&self) -> Option<u32> {
-        if self.in_use_interrupts & (1 << 3) > 0
-            && self.registers.clicintip.msip.is_set(intpend::IntPend)
-        {
+        let clicintip = self.registers.clicintip();
+        if self.in_use_interrupts & (1 << 3) > 0 && clicintip.msip().is_set(intpend::IntPend) {
             return Some(3);
-        } else if self.in_use_interrupts & (1 << 7) > 0
-            && self.registers.clicintip.mtip.is_set(intpend::IntPend)
+        } else if self.in_use_interrupts & (1 << 7) > 0 && clicintip.mtip().is_set(intpend::IntPend)
         {
             return Some(7);
         } else if self.in_use_interrupts & (1 << 11) > 0
-            && self.registers.clicintip.meip.is_set(intpend::IntPend)
+            && clicintip.meip().is_set(intpend::IntPend)
         {
             return Some(11);
         } else if self.in_use_interrupts & (1 << 12) > 0
-            && self.registers.clicintip.csip.is_set(intpend::IntPend)
+            && clicintip.csip().is_set(intpend::IntPend)
         {
             return Some(12);
         }
 
-        for (i, pending) in self.registers.clicintip.localintpend.iter().enumerate() {
+        for (i, pending) in (0..).map_while(|i| Some((i, clicintip.localintpend().get(i)?))) {
             if self.in_use_interrupts & (1 << (i + 16)) > 0 && pending.is_set(intpend::IntPend) {
                 return Some((i + 16) as u32);
             }
@@ -249,27 +291,36 @@ impl Clic {
     /// be called from the normal main loop (not the interrupt handler). This
     /// marks the interrupt as no longer pending and re-enables it.
     pub fn complete(&self, index: u32) {
+        let clicintip = self.registers.clicintip();
         match index {
             3 => {
-                self.registers.clicintip.msip.write(intpend::IntPend::CLEAR);
-                self.registers.clicintie.msip.write(inten::IntEn::SET);
+                clicintip.msip().write(intpend::IntPend::CLEAR);
+                self.registers.clicintie().msip().write(inten::IntEn::SET);
             }
             7 => {
-                self.registers.clicintip.mtip.write(intpend::IntPend::CLEAR);
-                self.registers.clicintie.mtip.write(inten::IntEn::SET);
+                clicintip.mtip().write(intpend::IntPend::CLEAR);
+                self.registers.clicintie().mtip().write(inten::IntEn::SET);
             }
             11 => {
-                self.registers.clicintip.meip.write(intpend::IntPend::CLEAR);
-                self.registers.clicintie.meip.write(inten::IntEn::SET);
+                clicintip.meip().write(intpend::IntPend::CLEAR);
+                self.registers.clicintie().meip().write(inten::IntEn::SET);
             }
             12 => {
-                self.registers.clicintip.csip.write(intpend::IntPend::CLEAR);
-                self.registers.clicintie.csip.write(inten::IntEn::SET);
+                clicintip.csip().write(intpend::IntPend::CLEAR);
+                self.registers.clicintie().csip().write(inten::IntEn::SET);
             }
             16..=144 => {
-                self.registers.clicintip.localintpend[(index as usize) - 16]
+                clicintip
+                    .localintpend()
+                    .get((index as usize) - 16)
+                    .unwrap()
                     .write(intpend::IntPend::CLEAR);
-                self.registers.clicintie.localint[(index as usize) - 16].write(inten::IntEn::SET);
+                self.registers
+                    .clicintie()
+                    .localint()
+                    .get((index as usize) - 16)
+                    .unwrap()
+                    .write(inten::IntEn::SET);
             }
             _ => {}
         }
@@ -286,15 +337,36 @@ impl Clic {
 ///
 /// This is outside of the `Clic` struct because it has to be called from the
 /// trap handler which does not have a reference to the CLIC object.
+///
+/// # Safety
+/// 1. This must be a RISC-V system in kernelspace.
+/// 2. No code outside this module may access the CLIC.
+// TODO: This is a bit of a hack, being hardcoded to Mmio32. That works for now
+// because this is only used from a 32-bit chip, but once
+// https://github.com/tock/tock-registers/issues/106 is resolved we should make
+// this generic.
 pub unsafe fn disable_interrupt(index: u32) {
-    let regs: &ClicRegisters = &CLIC_BASE;
+    let mmio = Mmio32::from_addr(CLIC_BASE);
+    // Safety:
+    // 1. This is a RISC-V system in kernelspace, so it has a CLIC at CLIC_BASE.
+    //    Technically the bus doesn't match, but clic_registers does not contain
+    //    any address/pointer-width registers so Mmio32 and Mmio64 are
+    //    equivalent here.
+    // 2. clic_registers is defined correctly.
+    // 3. Disabling interrupts cannot cause UB even when racing with other code.
+    let regs = unsafe { clic_registers::Real::new(mmio) };
 
     match index {
-        3 => regs.clicintie.msip.write(inten::IntEn::CLEAR),
-        7 => regs.clicintie.mtip.write(inten::IntEn::CLEAR),
-        11 => regs.clicintie.meip.write(inten::IntEn::CLEAR),
-        12 => regs.clicintie.csip.write(inten::IntEn::CLEAR),
-        16..=144 => regs.clicintie.localint[(index as usize) - 16].write(inten::IntEn::CLEAR),
+        3 => regs.clicintie().msip().write(inten::IntEn::CLEAR),
+        7 => regs.clicintie().mtip().write(inten::IntEn::CLEAR),
+        11 => regs.clicintie().meip().write(inten::IntEn::CLEAR),
+        12 => regs.clicintie().csip().write(inten::IntEn::CLEAR),
+        16..=144 => regs
+            .clicintie()
+            .localint()
+            .get((index as usize) - 16)
+            .unwrap()
+            .write(inten::IntEn::CLEAR),
         _ => {}
     }
 }
