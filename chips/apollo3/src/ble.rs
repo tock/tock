@@ -445,7 +445,7 @@ impl Ble<'_> {
     }
 }
 
-impl<'a> ble_advertising::BleAdvertisementDriver<'a> for Ble<'a> {
+impl<'a> ble_advertising::BleAdvertisement<'a> for Ble<'a> {
     fn transmit_advertisement(&self, buf: &'static mut [u8], len: usize, _channel: RadioChannel) {
         let res = self.replace_radio_buffer(buf);
 
