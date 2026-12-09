@@ -384,3 +384,240 @@ impl<F: SysTickFrequency, const EXTERNAL_CLOCK: bool>
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reference tics -> us conversion in 64-bit arithmetic, rounding down
+    /// and saturating at `u32::MAX`.
+    fn ref_tics_to_us(tics: u32, hertz: u32) -> u32 {
+        if hertz == 0 {
+            return 0;
+        }
+        (tics as u64 * 1_000_000 / hertz as u64).min(u32::MAX as u64) as u32
+    }
+
+    /// Reference us -> tics conversion in 64-bit arithmetic, rounding down
+    /// and saturating at `u32::MAX`.
+    fn ref_us_to_tics(us: u32, hertz: u32) -> u32 {
+        (us as u64 * hertz as u64 / 1_000_000).min(u32::MAX as u64) as u32
+    }
+
+    /// Tic counts to check: edge cases around the millisecond split and the
+    /// 24-bit counter limit, plus a sweep across the whole counter range.
+    fn tic_values(hertz: u32) -> impl Iterator<Item = u32> {
+        let tics_per_ms = hertz / 1000;
+        let edges = [
+            0,
+            1,
+            2,
+            999,
+            1000,
+            1001,
+            tics_per_ms.saturating_sub(1),
+            tics_per_ms,
+            tics_per_ms.saturating_add(1),
+            tics_per_ms.saturating_mul(10),
+            tics_per_ms.saturating_mul(10).saturating_sub(1),
+            MAX_RELOAD - 1,
+            MAX_RELOAD,
+        ];
+        // 997 is prime, so the sweep hits a variety of remainders.
+        edges
+            .into_iter()
+            .filter(|&t| t <= MAX_RELOAD)
+            .chain((0..=MAX_RELOAD).step_by(997))
+    }
+
+    /// Microsecond values to check: edge cases around the millisecond split
+    /// and typical timeslices, plus a sweep across the whole u32 range.
+    fn us_values() -> impl Iterator<Item = u32> {
+        let edges = [
+            0,
+            1,
+            999,
+            1000,
+            1001,
+            1999,
+            10_000,
+            100_000,
+            1_000_000,
+            u32::MAX - 1,
+            u32::MAX,
+        ];
+        // 65_521 is prime, so the sweep hits a variety of remainders.
+        edges.into_iter().chain((0..=u32::MAX).step_by(65_521))
+    }
+
+    /// Check a frequency source against the 64-bit reference conversions.
+    fn check_against_reference<F: SysTickFrequency>(freq: &F) {
+        let hertz = freq.hertz();
+        for tics in tic_values(hertz) {
+            assert_eq!(
+                freq.tics_to_us(tics),
+                ref_tics_to_us(tics, hertz),
+                "tics_to_us({tics}) at {hertz} Hz"
+            );
+        }
+        for us in us_values() {
+            assert_eq!(
+                freq.us_to_tics(us),
+                ref_us_to_tics(us, hertz),
+                "us_to_tics({us}) at {hertz} Hz"
+            );
+        }
+    }
+
+    // Frequencies used by in-tree boards, plus the smallest and largest
+    // values `FixedHz` accepts.
+    #[test]
+    fn fixed_hz_matches_reference() {
+        check_against_reference(&FixedHz::<1_000>);
+        check_against_reference(&FixedHz::<32_000>);
+        check_against_reference(&FixedHz::<1_000_000>);
+        check_against_reference(&FixedHz::<4_000_000>);
+        check_against_reference(&FixedHz::<8_000_000>);
+        check_against_reference(&FixedHz::<12_000_000>);
+        check_against_reference(&FixedHz::<16_000_000>);
+        check_against_reference(&FixedHz::<25_000_000>);
+        check_against_reference(&FixedHz::<48_000_000>);
+        check_against_reference(&FixedHz::<64_000_000>);
+        check_against_reference(&FixedHz::<125_000_000>);
+        check_against_reference(&FixedHz::<792_000_000>);
+        check_against_reference(&FixedHz::<4_294_967_000>);
+    }
+
+    #[test]
+    fn fixed_hz_reports_hertz() {
+        assert_eq!(FixedHz::<64_000_000>.hertz(), 64_000_000);
+        assert_eq!(FixedHz::<64_000_000>::TICS_PER_MS, 64_000);
+        assert_eq!(FixedHz::<1_000>::TICS_PER_MS, 1);
+    }
+
+    #[test]
+    fn fixed_hz_known_values() {
+        let f = FixedHz::<64_000_000>;
+        assert_eq!(f.tics_to_us(64), 1);
+        assert_eq!(f.tics_to_us(63), 0);
+        assert_eq!(f.tics_to_us(64_000), 1000);
+        assert_eq!(f.tics_to_us(640_000), 10_000);
+        assert_eq!(f.us_to_tics(1), 64);
+        assert_eq!(f.us_to_tics(10_000), 640_000);
+
+        // 12 MHz: 12 tics per microsecond.
+        let f = FixedHz::<12_000_000>;
+        assert_eq!(f.tics_to_us(11), 0);
+        assert_eq!(f.tics_to_us(12), 1);
+        assert_eq!(f.tics_to_us(MAX_RELOAD), 1_398_101);
+        assert_eq!(f.us_to_tics(1_398_101), 16_777_212);
+
+        // 1 kHz: a full 24-bit counter is far longer than u32 microseconds.
+        let f = FixedHz::<1_000>;
+        assert_eq!(f.tics_to_us(1), 1000);
+        assert_eq!(f.tics_to_us(MAX_RELOAD), u32::MAX);
+        assert_eq!(f.us_to_tics(999), 0);
+        assert_eq!(f.us_to_tics(1000), 1);
+    }
+
+    #[test]
+    fn fixed_hz_us_to_tics_saturates() {
+        // 4,294,967,295 us at 792 MHz is about 3.4e12 tics.
+        assert_eq!(FixedHz::<792_000_000>.us_to_tics(u32::MAX), u32::MAX);
+        assert_eq!(FixedHz::<4_294_967_000>.us_to_tics(u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn conversions_round_down_and_do_not_grow() {
+        // Converting one way and back never returns more than we started
+        // with, since both directions round down.
+        let f = FixedHz::<48_000_000>;
+        for tics in tic_values(f.hertz()) {
+            assert!(f.us_to_tics(f.tics_to_us(tics)) <= tics, "tics {tics}");
+        }
+        for us in us_values() {
+            let tics = f.us_to_tics(us);
+            if tics <= MAX_RELOAD {
+                assert!(f.tics_to_us(tics) <= us, "us {us}");
+            }
+        }
+    }
+
+    // Frequencies that are whole kHz take the 32-bit path; the rest take
+    // the 64-bit fallback. Both must match the reference.
+    #[test]
+    fn dynamic_hz_matches_reference() {
+        for hertz in [
+            1,
+            7,
+            999,
+            1_000,
+            1_001,
+            32_768,
+            1_000_000,
+            12_345_678,
+            16_777_216,
+            64_000_000,
+            100_000_007,
+            792_000_000,
+            4_294_967_000,
+            u32::MAX,
+        ] {
+            check_against_reference(&DynamicHz::new(hertz));
+        }
+    }
+
+    #[test]
+    fn dynamic_hz_zero_frequency() {
+        // An unset frequency reports the timeslice as expired rather than
+        // dividing by zero.
+        let f = DynamicHz::new(0);
+        assert_eq!(f.tics_to_us(0), 0);
+        assert_eq!(f.tics_to_us(MAX_RELOAD), 0);
+        assert_eq!(f.us_to_tics(0), 0);
+        assert_eq!(f.us_to_tics(u32::MAX), 0);
+    }
+
+    struct TestFrequencyCapability;
+    unsafe impl SysTickFrequencyCapability for TestFrequencyCapability {}
+
+    #[test]
+    fn dynamic_hz_set_hertz() {
+        let systick: SysTick<DynamicHz> = SysTick::new_dynamic_frequency(1_000_000);
+        assert_eq!(systick.frequency.hertz(), 1_000_000);
+        assert_eq!(systick.frequency.tics_to_us(1000), 1000);
+
+        systick.set_hertz(32_768, &TestFrequencyCapability);
+        assert_eq!(systick.frequency.hertz(), 32_768);
+        assert_eq!(systick.frequency.tics_to_us(32_768), 1_000_000);
+        assert_eq!(systick.frequency.tics_to_us(1), 30);
+        assert_eq!(systick.frequency.us_to_tics(1_000_000), 32_768);
+    }
+
+    #[test]
+    fn whole_tics_per_ms_values() {
+        assert_eq!(whole_tics_per_ms(0), None);
+        assert_eq!(whole_tics_per_ms(999), None);
+        assert_eq!(whole_tics_per_ms(1_000), Some(1));
+        assert_eq!(whole_tics_per_ms(1_001), None);
+        assert_eq!(whole_tics_per_ms(32_768), None);
+        assert_eq!(whole_tics_per_ms(64_000_000), Some(64_000));
+        assert_eq!(whole_tics_per_ms(4_294_967_000), Some(4_294_967));
+        assert_eq!(whole_tics_per_ms(u32::MAX), None);
+    }
+
+    #[test]
+    fn us_to_reload_clamps_to_24_bits() {
+        let systick: SysTick<FixedHz<64_000_000>> = SysTick::new_fixed_frequency();
+        assert_eq!(systick.us_to_reload(10_000), 640_000);
+        // 262,143 us is the longest timeslice that fits at 64 MHz.
+        assert_eq!(systick.us_to_reload(262_143), 16_777_152);
+        assert_eq!(systick.us_to_reload(262_144), MAX_RELOAD);
+        assert_eq!(systick.us_to_reload(1_000_000), MAX_RELOAD);
+        assert_eq!(systick.us_to_reload(u32::MAX), MAX_RELOAD);
+
+        let systick: SysTick<DynamicHz> = SysTick::new_dynamic_frequency(32_768);
+        assert_eq!(systick.us_to_reload(1_000_000), 32_768);
+        assert_eq!(systick.us_to_reload(u32::MAX), MAX_RELOAD);
+    }
+}
