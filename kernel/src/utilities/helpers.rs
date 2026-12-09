@@ -401,148 +401,104 @@ macro_rules! init_uninit_struct {
     };
 }
 
-// Hidden macro declaration, publicly re-exported as a proper module-hierarchy
-// item through the `pub use ... as linker_region_slice_ptr_mut` below.
-#[macro_export]
-#[doc(hidden)]
-macro_rules! __linker_region_slice_ptr_mut {
-    ($start_sym:literal, $end_sym:literal, $linker_symbol_ptr:path $(,)?) => {{
-        // We force-assign to a `&'static str` const to ensure that we reject
-        // any non-string literals:
-        const _START_SYM: &'static str = $start_sym;
-        const _END_SYM: &'static str = $end_sym;
+/// Check linker region bounds and return the region's length.
+fn linker_region_len(start: *mut u8, end: usize) -> Option<usize> {
+    // References to slices must be non-null, even when empty.
+    if start.is_null() {
+        return None;
+    }
 
-        let start: Option<*mut u8> = { $linker_symbol_ptr!($start_sym) };
-        let end: Option<*mut u8> = { $linker_symbol_ptr!($end_sym) };
+    let len = end.checked_sub(start.addr())?;
+    if len > isize::MAX as usize {
+        return None;
+    }
 
-        if let Some(start) = start {
-            if let Some(end) = end {
-                // Convert the `start` and (exclusive) `end` address into a raw slice
-                // pointer. We use a checked subtraction to avoid silent wraparounds.
-                if let ::core::option::Option::Some(len) = end.addr().checked_sub(start.addr()) {
-                    if len <= ::core::primitive::isize::MAX as ::core::primitive::usize {
-                        // `start` comes from `asm!`, which Rust treats as opaque code:
-                        // the returned pointer may carry any exposed provenance. The
-                        // range between `$start_sym` (inclusive) and `$end_sym`
-                        // (exclusive) is assumed to be memory outside the Rust abstract
-                        // machine, which the `ptr` docs (quoted in this macro's
-                        // documentation) say is always considered exposed. Therefore,
-                        // `start` may carry valid provenance for the whole region.
-                        ::core::option::Option::Some(::core::ptr::slice_from_raw_parts_mut(
-                            start, len,
-                        ))
-                    } else {
-                        // Proposed slice is too long.
-                        ::core::option::Option::None
-                    }
-                } else {
-                    // Proposed slice wrapped around.
-                    ::core::option::Option::None
-                }
-            } else {
-                ::core::option::Option::None
-            }
-        } else {
-            ::core::option::Option::None
-        }
-    }};
+    Some(len)
 }
 
-/// Create a raw slice pointer (`*mut [u8]`) from a memory region described by
-/// start and end symbols.
+/// Create a mutable slice over a memory region delimited by linker symbols.
 ///
-/// This macro returns a raw slice pointer from a start symbol, describing the
-/// first address of the memory range, and an end symbol at the first address
-/// _past_ the memory range. The start symbol is passed as the first macro
-/// argument, the end symbol is passed as the second macro argument.
-///
-/// The third macro argument is a helper macro that does a platform-specific
-/// extraction of the address of the linker symbol.
-///
-/// The macro internally loads the pointers of both symbols *without* creating
-/// any intermediate dereferenceable Rust objects over any parts of the memory
-/// region. It then computes the slice length through a checked subtraction of
-/// `end - start`. It returns `None` if this subtraction underflows, and
-/// `Some(*mut [u8])` if it does not. If the slice is longer than `isize::MAX`,
-/// this returns `None`.
-///
-/// This macro is useful to interact with memory outside of the control of the
-/// Rust abstract machine, such as to reference application flash or RAM, MMIO
-/// regions, shared ring buffers, etc. From Rust's [documentation of the `ptr`
-/// module][ptr-doc]:
-///
-/// > Memory which is outside the control of the Rust abstract machine (MMIO
-/// > registers, for example) is always considered to be exposed, so long as
-/// > this memory is disjoint from memory that will be used by the abstract
-/// > machine such as the stack, heap, and statics.
+/// Takes the `(start, end)` pair returned by the architecture's
+/// `claim_linker_region!` macro, where `end` is the address one past the last
+/// byte of the region. Returns `None` if `start` is null, `end` precedes
+/// `start`, or the region is longer than `isize::MAX` bytes.
 ///
 /// # Usage
 ///
 /// ```ignore
-/// let apps_flash: *mut [u8] =
-///     kernel::utilities::helpers::linker_region_slice_ptr_mut!(
-///         "_sapps",
-///         "_eapps",
-///         rv32i::support::linker_symbol_ptr,
+/// // SAFETY: <explain how the requirements of `claim_linker_region!` and
+/// // this function are upheld>
+/// let app_memory: &'static mut [MaybeUninit<u8>] = unsafe {
+///     kernel::utilities::helpers::slice_from_linker_region_mut(
+///         rv32i::support::claim_linker_region!("_sappmem", "_eappmem"),
 ///     )
-///     .expect("App flash region is invalid");
+/// }
+/// .expect("App memory region is invalid");
 /// ```
 ///
-/// # Safety Considerations
+/// # Safety
 ///
-/// This macro is safe to invoke, and has no strict safety invariants that
-/// callers must discharge.
+/// Callers must ensure that the remaining requirements of
+/// [`core::slice::from_raw_parts_mut`] hold for the rest of the program:
 ///
-/// [ptr-doc]: https://doc.rust-lang.org/stable/core/ptr/index.html#exposed-provenance
-pub use crate::__linker_region_slice_ptr_mut as linker_region_slice_ptr_mut;
-
-// Hidden macro declaration, publicly re-exported as a proper module-hierarchy
-// item through the `pub use ... as linker_region_slice_ptr` below.
-#[macro_export]
-#[doc(hidden)]
-macro_rules! __linker_region_slice_ptr {
-    ($start_sym:literal, $end_sym:literal, $linker_symbol_ptr:path $(,)?) => {{
-        let mut_raw_slice = $crate::utilities::helpers::linker_region_slice_ptr_mut!(
-            $start_sym,
-            $end_sym,
-            $linker_symbol_ptr,
-        );
-        if let Some(mut_raw_slice) = mut_raw_slice {
-            ::core::option::Option::Some(mut_raw_slice.cast_const())
-        } else {
-            ::core::option::Option::None
-        }
-    }};
+/// - `[start, end)` is valid for reads and writes and lies within a single
+///   allocation, and
+/// - the memory is not accessed other than through the returned slice.
+///
+/// A writable region from `claim_linker_region!`, invoked with that macro's
+/// requirements upheld, satisfies these requirements.
+pub unsafe fn slice_from_linker_region_mut(
+    (start, end): (*mut u8, usize),
+) -> Option<&'static mut [core::mem::MaybeUninit<u8>]> {
+    let len = linker_region_len(start, end)?;
+    // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
+    // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
+    // validity requirements. The caller upholds the remaining requirements
+    // of `from_raw_parts_mut` for `'static`.
+    Some(unsafe { core::slice::from_raw_parts_mut(start.cast(), len) })
 }
 
-/// Create a const raw slice pointer (`*const [u8]`) from a memory region
-/// described by start and end symbols.
+/// Create a shared slice over a memory region delimited by linker symbols.
 ///
-/// This macro returns a raw slice pointer from a start symbol, describing the
-/// first address of the memory range, and an end symbol at the first address
-/// _past_ the memory range. The start symbol is passed as the first macro
-/// argument, the end symbol is passed as the second macro argument.
-///
-/// The third macro argument is a helper macro that does a platform-specific
-/// extraction of the address of the linker symbol.
+/// This is the read-only counterpart of [`slice_from_linker_region_mut`],
+/// with the same arguments and return conditions. Rust assumes nothing writes
+/// this memory for the rest of the program. For example, flash that a driver
+/// writes at runtime needs to use [`slice_from_linker_region_mut`].
 ///
 /// # Usage
 ///
 /// ```ignore
-/// let apps_flash: *mut [u8] =
-///     kernel::utilities::helpers::linker_region_slice_ptr_mut!(
-///         "_sapps",
-///         "_eapps",
-///         rv32i::support::linker_symbol_ptr,
+/// // SAFETY: <explain how the requirements of `claim_linker_region!` and
+/// // this function are upheld>
+/// let app_flash: &'static [MaybeUninit<u8>] = unsafe {
+///     kernel::utilities::helpers::slice_from_linker_region(
+///         rv32i::support::claim_linker_region!("_sapps", "_eapps"),
 ///     )
-///     .expect("App flash region is invalid");
+/// }
+/// .expect("App flash region is invalid");
 /// ```
 ///
-/// # Safety Considerations
+/// # Safety
 ///
-/// This macro is safe to invoke, and has no strict safety invariants that
-/// callers must discharge.
-pub use crate::__linker_region_slice_ptr as linker_region_slice_ptr;
+/// Callers must ensure that the remaining requirements of
+/// [`core::slice::from_raw_parts`] hold for the rest of the program:
+///
+/// - `[start, end)` is valid for reads and lies within a single allocation,
+///   and
+/// - the memory is not mutated.
+///
+/// A region from `claim_linker_region!`, invoked with that macro's
+/// requirements upheld, satisfies these requirements.
+pub unsafe fn slice_from_linker_region(
+    (start, end): (*mut u8, usize),
+) -> Option<&'static [core::mem::MaybeUninit<u8>]> {
+    let len = linker_region_len(start, end)?;
+    // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
+    // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
+    // validity requirements. The caller upholds the remaining requirements
+    // of `from_raw_parts` for `'static`.
+    Some(unsafe { core::slice::from_raw_parts(start.cast_const().cast(), len) })
+}
 
 /// Reinterpret a `&mut usize` as a `&mut u32` (32-bit targets) or `&mut u64`
 /// (64-bit targets).
