@@ -607,29 +607,36 @@ pub unsafe extern "C" fn hard_fault_handler_arm_v7m() {
     // stack overflow and adjust the stack pointer before we branch
     naked_asm!(
         "
-    mov    r2, 0     // r2 = 0
-    tst    lr, #4    // bitwise AND link register to 0b100
-    itte   eq        // if lr==4, run next two instructions, else, run 3rd instruction.
-    mrseq  r0, msp   // r0 = kernel stack pointer
-    addeq  r2, 1     // r2 = 1, kernel was executing
-    mrsne  r0, psp   // r0 = userland stack pointer
+    // Check the EXC_RETURN SPSEL field to determine if this fault happened
+    // while the kernel was executing or while an app was executing.
+    //
+    // - r0 stores the stack pointer with the exception stack frame
+    // - r1 stores whether there was a stack overflow
+    // - r2 is 1 if the kernel was executing, 0 if an app was executing.
+    mov    r2, 0                      // r2 = 0
+    tst    lr, #4                     // lr & 0b100 == 0? (check SPSEL flag)
+    itte   eq                         // if SPSEL==0, run next two instructions, else, run 3rd instruction.
+    mrseq  r0, msp                    // r0 = kernel stack pointer, if SPSEL==0 (MSP was in use)
+    addeq  r2, 1                      // r2 = 1, kernel was executing, if SPSEL==0 (MSP was in use)
+    mrsne  r0, psp                    // r0 = userland stack pointer, if SPSEL==1 (PSP was in use)
+
     // Need to determine if we had a stack overflow before we push anything
     // on to the stack. We check this by looking at the BusFault Status
     // Register's (BFSR) `LSPERR` and `STKERR` bits to see if the hardware
     // had any trouble stacking important registers to the stack during the
     // fault. If so, then we cannot use this stack while handling this fault
     // or we will trigger another fault.
-    ldr   r3, =0xE000ED29  // SCB BFSR register address
-    ldrb  r3, [r3]         // r3 = BFSR
-    tst   r3, #0x30        // r3 = BFSR & 0b00110000; LSPERR & STKERR bits
-    ite   ne               // check if the result of that bitwise AND was not 0
-    movne r1, #1           // BFSR & 0b00110000 != 0; r1 = 1
-    moveq r1, #0           // BFSR & 0b00110000 == 0; r1 = 0
-    and r3, r2, r1         // bitwise and r1 and r2, store in r3
-    cmp  r3, #1            //  update condition codes to reflect if r1 == 1 && r2 == 1
-    itt  eq                // if r3==1 run the next 2 instructions, else skip to branch
-    // if true, The hardware couldn't use the stack, so we have no saved data and
-    // we cannot use the kernel stack as is. We just want to report that
+    ldr    r3, =0xE000ED29            // r3 = SCB BFSR register address
+    ldrb   r3, [r3]                   // r3 = BFSR
+    tst    r3, #0x30                  // r3 = BFSR & 0b00110000; LSPERR & STKERR bits
+    ite    ne                         // check if the result of that bitwise AND was not 0
+    movne  r1, #1                     // r1 = 1, if BFSR & 0b00110000 != 0
+    moveq  r1, #0                     // r1 = 0, if BFSR & 0b00110000 == 0
+    and    r3, r2, r1                 // r3 = r1 & r2, r3 is 1 if kernel executing and (LSPERR | STKERR)
+    cmp    r3, #1                     // update condition codes to reflect if r1 == 1 && r2 == 1
+    itt    eq                         // if r3==1 run the next 2 instructions, else skip to branch
+    // If true, The hardware couldn't use the stack, so we have no saved data
+    // and we cannot use the kernel stack as is. We just want to report that
     // the kernel's stack overflowed, since that is essential for
     // debugging.
     //
@@ -637,50 +644,68 @@ pub unsafe extern "C" fn hard_fault_handler_arm_v7m() {
     // kernel's original stack. This should in theory leave the bottom
     // of the stack where the problem occurred untouched should one want
     // to further debug.
-    ldreq  r3, =_estack  // load _estack into r3
-    moveq  sp, r3        // Set the stack pointer to _estack
-    // finally, if the fault occurred in privileged mode (r2 == 1), branch
+    ldreq  r3, =_estack               // r3 = &_estack, if kernel executing and stack error
+    moveq  sp, r3                     // sp = &_estack, if kernel executing and stack error
+
+    // Finally, if the fault occurred in privileged mode (r2 == 1), branch
     // to non-naked handler.
-    cmp r2, #0
+    cmp    r2, #0                     // r2 == 0?
     // Per ARM calling convention, faulting stack is passed in r0, whether
     // there was a stack overflow in r1. This function must never return.
-    bne {kernel_hard_fault_handler} // branch to kernel hard fault handler
+    bne    {kernel_hard_fault_handler} // if r2 != 0, branch to kernel hard fault handler
+
     // Otherwise, the hard fault occurred in userspace. In this case, read
     // the relevant SCB registers:
-    ldr r0, ={scb_registers}  // Global variable address
-    ldr r1, =0xE000ED14       // SCB CCR register address
-    ldr r2, [r1, #0]          // CCR
-    str r2, [r0, #0]
+    ldr    r0, ={scb_registers}       // r0 = &SCB_REGISTERS, the address of the global variable
+    ldr    r1, =0xE000ED14            // r1 = SCB CCR register address
+    ldr    r2, [r1, #0]               // r2 = *CCR
+    str    r2, [r0, #0]               // *&SCB_REGISTERS[0] = *CCR
     // Read MMFAR and BFAR first: the CFSR clear resets MMARVALID and BFARVALID.
-    ldr r2, [r1, #32]         // MMFAR
-    str r2, [r0, #12]
-    ldr r2, [r1, #36]         // BFAR
-    str r2, [r0, #16]
-    ldr r2, [r1, #20]         // CFSR
-    str r2, [r0, #4]
-    str r2, [r1, #20]         // Clear saved bits of CFSR (write 1 to clear)
-    ldr r2, [r1, #24]         // HFSR
-    str r2, [r0, #8]
-    str r2, [r1, #24]         // Clear saved bits of HFSR (write 1 to clear)
+    ldr    r2, [r1, #32]              // r2 = *MMFAR
+    str    r2, [r0, #12]              // *&SCB_REGISTERS[3] = *MMFAR
+    ldr    r2, [r1, #36]              // r2 = *BFAR
+    str    r2, [r0, #16]              // *&SCB_REGISTERS[4] = *BFAR
+    ldr    r2, [r1, #20]              // r2 = *CFSR
+    str    r2, [r0, #4]               // *&SCB_REGISTERS[1] = *CFSR
+    str    r2, [r1, #20]              // *CFSR = *CFSR, Clear saved bits of CFSR (write 1 to clear)
+    ldr    r2, [r1, #24]              // r2 = *HFSR
+    str    r2, [r0, #8]               // *&SCB_REGISTERS[2] = *HFSR
+    str    r2, [r1, #24]              // *HFSR = *HFSR, Clear saved bits of HFSR (write 1 to clear)
 
-    ldr r0, ={app_hard_fault}// Global variable address
-    mov r1, #1               // r1 = 1
-    str r1, [r0, #0]         // APP_HARD_FAULT = 1
+    // Mark the global variable `APP_HARD_FAULT` with 1 so we know that the app
+    // stopped executing because it faulted.
+    ldr    r0, ={app_hard_fault}      // r0 = &APP_HARD_FAULT, the address of the global variable
+    mov    r1, #1                     // r1 = 1
+    str    r1, [r0, #0]               // *APP_HARD_FAULT = 1
 
-    // Set thread mode to privileged. Do not touch other CONTROL state.
-    mrs r0, CONTROL
-    bic r0, r0, #1
-    msr CONTROL, r0
-    // CONTROL writes must be followed by ISB
-    // http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.dai0321a/BIHFJCAC.html
+    // Use the CONTROL register to set the thread mode to privileged to switch
+    // back to kernel mode.
+    //
+    // CONTROL[2]: FPCA (Floating-Point Context Active)
+    //   0 = No active floating-point context
+    //   1 = Floating-point context active (FPU registers saved on exception entry)
+    // CONTROL[1]: SPSEL (Stack Pointer Select)
+    //   0 = Main Stack Pointer (MSP) is used
+    //   1 = Process Stack Pointer (PSP) is used
+    // CONTROL[0]: nPriv (Priviledged Mode?)
+    //   0 = Privileged in thread mode <--------- set to this here
+    //   1 = User state in thread mode
+    //
+    // Do not change other CONTROL bits.
+    mrs    r0, CONTROL                // r0 = CONTROL
+    bic    r0, r0, #1                 // r0 = r0 & ~0x1
+    msr    CONTROL, r0                // CONTROL.nPriv = 0
+    // CONTROL writes must be followed by an Instruction Synchronization Barrier
+    // (ISB). https://developer.arm.com/documentation/dai0321/latest
     isb
 
     // The link register is set to the `EXC_RETURN` value on exception
     // entry. To ensure we continue executing in the kernel we ensure the
     // SPSEL bit is set to 0 to use the main (kernel) stack.
-    bfc lr, #2, #1                    // LR = LR & !(0x1<<2)
+    bfc    lr, #2, #1                 // LR = LR & !(0x1<<2)
 
-    bx lr
+    // Return to the kernel.
+    bx     lr
         ",
         kernel_hard_fault_handler = sym hard_fault_handler_arm_v7m_kernel,
         app_hard_fault = sym cortexm::syscall::APP_HARD_FAULT,
