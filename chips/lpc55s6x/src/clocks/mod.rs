@@ -96,6 +96,20 @@ impl Clock {
             .modify(PRESETCTRL2::RNG_RST::BlocIsNotReset);
     }
 
+    /// Enable the CRC engine clock and pulse the CRC engine reset.
+    pub fn start_crc_clock(&self) {
+        self.syscon
+            .ahbclkctrl0
+            .modify(syscon::AHBCLKCTRL0::CRCGEN::EnableClock);
+
+        self.syscon
+            .presetctrl0
+            .modify(syscon::PRESETCTRL0::CRCGEN_RST::BlocIsReset);
+        self.syscon
+            .presetctrl0
+            .modify(syscon::PRESETCTRL0::CRCGEN_RST::BlocIsNotReset);
+    }
+
     pub fn start_timer_clocks(&self) {
         self.syscon
             .ctimerclksel0

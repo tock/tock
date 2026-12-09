@@ -12,6 +12,7 @@ use kernel::platform::chip::InterruptService;
 
 use crate::Lpc55ImageHeader;
 use crate::clocks::Clock;
+use crate::crc::CrcEngine;
 use crate::ctimer0::LPCTimer;
 use crate::dma::{DMA0_CHANNELS, DMA1_CHANNELS, Dma0, Dma1, DmaDescriptorTable};
 use crate::flexcomm::Flexcomm;
@@ -117,6 +118,7 @@ pub struct Lpc55s69DefaultPeripherals<'a> {
     pub dma0: Dma0<'a>,
     pub dma1: Dma1<'a>,
     pub rng: RNG<'a>,
+    pub crc: CrcEngine<'a>,
 }
 
 impl Lpc55s69DefaultPeripherals<'_> {
@@ -146,12 +148,14 @@ impl Lpc55s69DefaultPeripherals<'_> {
             // SAFETY: See function-level doc.
             dma1: unsafe { Dma1::new_dma1(dma1_descriptors) },
             rng: RNG::new(),
+            crc: CrcEngine::new(),
         }
     }
 
     pub fn init(&'static self) {
         kernel::deferred_call::DeferredCallClient::register(&self.uart);
         kernel::deferred_call::DeferredCallClient::register(&self.rng);
+        kernel::deferred_call::DeferredCallClient::register(&self.crc);
     }
 }
 
