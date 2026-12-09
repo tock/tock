@@ -2358,7 +2358,7 @@ impl<C: 'static + Chip, D: 'static + ProcessStandardDebug> ProcessStandard<'_, C
                 source: FunctionCallSource::Kernel,
                 pc: init_fn,
                 argument0: app_start,
-                argument1: process.memory.addr(),
+                argument1: process.memory.expose_provenance(),
                 argument2: process.memory.len(),
                 argument3: (process.app_break.get() as usize).into(),
             }));
