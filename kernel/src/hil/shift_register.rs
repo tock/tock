@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//! Interface for SR74HC ShiftRegister
-pub trait ShiftRegister {
-    /// BITS represents the number of bits supported by the shift register.
-    const BITS: usize;
-
+//! Hardware interface for shift registers.
+/// BITS represents the number of bits supported by the shift register.
+pub trait ShiftRegister<const BITS: usize> {
     fn write(&self, value: usize);
 }

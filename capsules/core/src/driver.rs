@@ -125,7 +125,6 @@ pub enum NUM {
     Pca9544a              = 0x80002,
     GpioAsync             = 0x80003,
     Nrf51822Serialization = 0x80004,
-    ShiftRegister         = 0x80005,
 
     // Misc
     Buzzer                = 0x90000,
@@ -137,6 +136,7 @@ pub enum NUM {
     DateTime              = 0x90007,
     CycleCount            = 0x90008,
     Servo                 = 0x90009,
+    ShiftRegister         = 0x9000A,
 
     // Testing
     SyscallReturnTest     = 0xB0000,

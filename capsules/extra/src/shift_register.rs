@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//!  Userspace Interface for SR74HC shift register
+//! Userspace interface for shift registers.
 //!
-//!  ### `command_number`
+//! ### `command_number`
 //!
-//!  - '0': writes a number. Returns ErrorCode FAIL if the value is larger than the maximum size
-//!  - '1': returns the number of bits
-//!
+//! - `0`: Check if the driver is present.
+//! - `1`: Write a value to the shift register. Returns `ErrorCode::SIZE` if the value exceeds the supported bit width.
+//! - `2`: Return the number of bits supported by the shift register.
 
 use kernel::hil::shift_register::ShiftRegister;
 
@@ -19,17 +19,17 @@ use kernel::syscall::{CommandReturn, SyscallDriver};
 use capsules_core::driver;
 pub const DRIVER_NUM: usize = driver::NUM::ShiftRegister as usize;
 
-pub struct ShiftRegisterDriver<'a, Sr: ShiftRegister> {
-    shift_register: &'a Sr,
+pub struct ShiftRegisterDriver<'a, S: ShiftRegister<BITS>, const BITS: usize> {
+    shift_register: &'a S,
 }
 
-impl<'a, Sr: ShiftRegister> ShiftRegisterDriver<'a, Sr> {
-    pub fn new(shift_register: &'a Sr) -> Self {
+impl<'a, S: ShiftRegister<BITS>, const BITS: usize> ShiftRegisterDriver<'a, S, BITS> {
+    pub fn new(shift_register: &'a S) -> Self {
         Self { shift_register }
     }
 }
 
-impl<Sr: ShiftRegister> SyscallDriver for ShiftRegisterDriver<'_, Sr> {
+impl<S: ShiftRegister<BITS>, const BITS: usize> SyscallDriver for ShiftRegisterDriver<'_, S, BITS> {
     fn command(
         &self,
         command_number: usize,
@@ -41,14 +41,16 @@ impl<Sr: ShiftRegister> SyscallDriver for ShiftRegisterDriver<'_, Sr> {
             0 => CommandReturn::success(),
 
             1 => {
-                if r2 >= (1 << Sr::BITS) {
+                if BITS > usize::BITS as usize
+                    || (BITS < usize::BITS as usize && r2 >= (1usize << BITS))
+                {
                     return CommandReturn::failure(ErrorCode::SIZE);
                 }
                 self.shift_register.write(r2);
                 CommandReturn::success()
             }
 
-            2 => CommandReturn::success_u32(Sr::BITS as u32),
+            2 => CommandReturn::success_u32(BITS as u32),
 
             _ => CommandReturn::failure(ErrorCode::NOSUPPORT),
         }

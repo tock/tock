@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//! Driver for SR74HC Shift Register
+//! Driver for 74HC595 Shift Register
 //!
 //! Usage
 //! -----
@@ -21,7 +21,7 @@
 use kernel::hil::gpio::Configure;
 use kernel::hil::{gpio::Output, shift_register::ShiftRegister};
 
-/// Simplified SR74HC Driver type to be used with one pin type.
+/// Simplified 74HC595 Driver type to be used with one pin type.
 pub type Sr74HC<P> = Sr74HCGeneric<P, P, P>;
 
 /// Controls pins might come from different pin implementations, as boards might use
@@ -45,7 +45,7 @@ impl<P: Configure + Output> Sr74HC<P> {
     }
 }
 
-impl<P: Configure + Output> ShiftRegister for Sr74HC<P> {
+impl<P: Configure + Output> ShiftRegister<8> for Sr74HC<P> {
     fn write(&self, value: usize) {
         self.latch.clear();
         for i in 0..8 {
@@ -62,6 +62,4 @@ impl<P: Configure + Output> ShiftRegister for Sr74HC<P> {
             self.latch.set();
         }
     }
-
-    const BITS: usize = 4;
 }
