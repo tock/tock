@@ -12,6 +12,7 @@ pub mod machine_timer;
 // both rv64i and riscv as dependencies.
 pub use riscv::PermissionMode;
 pub use riscv::clic;
+pub use riscv::create_trap_handler_active_global;
 pub use riscv::csr;
 pub use riscv::dma_fence;
 pub use riscv::initialize_ram_jump_to_main;
