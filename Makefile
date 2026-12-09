@@ -3,7 +3,7 @@
 # Copyright Tock Contributors 2022.
 
 # For more information on Tock's make system and the CI setup, see the docs at
-# https://github.com/tock/tock/tree/master/doc/CodeReview.md#3-continuous-integration
+# https://github.com/tock/tock/tree/master/doc/CI.md
 
 ################################################################################
 ##

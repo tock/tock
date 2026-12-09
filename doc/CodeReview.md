@@ -14,19 +14,9 @@ merges pull requests for the main Tock repository.
   * [Significant pull requests](#significant-pull-requests)
   * [Upkeep pull requests](#upkeep-pull-requests)
 - [Continuous Integration](#continuous-integration)
-  * [CI Organization](#ci-organization)
-    + [The short answer: `make prepush`](#the-short-answer-make-prepush)
-    + [The complete CI setup](#the-complete-ci-setup)
-      - [`ci-job-*`](#ci-job-)
-      - [`ci-setup-*`](#ci-setup-)
-      - [`ci-runner-*[-*]`](#ci-runner--)
-      - [`ci-all`](#ci-all)
 - [Comments and Review Criteria](#comments-and-review-criteria)
   * [General Review Principles](#general-review-principles)
   * [`unsafe` Code](#unsafe-code)
-    + [Declaration of `unsafe` Functions, Associated Functions, and Methods](#declaration-of-unsafe-functions-associated-functions-and-methods)
-    + [Implementation of `unsafe` Trait Methods](#implementation-of-unsafe-trait-methods)
-    + [`unsafe` Code Blocks](#unsafe-code-blocks)
   * [Review Guide by Repository Subsystem](#review-guide-by-repository-subsystem)
     + [Core Kernel (`/kernel` crate) Not Including HILs](#core-kernel-kernel-crate-not-including-hils)
     + [HILs](#hils)
@@ -153,90 +143,11 @@ person is responsible for the merge and backing out the merge if needed.
 
 ## Continuous Integration
 
-Tock leans heavily on automated integration testing and as a project is
-generally willing to explore new and novel means of testing for hardware
-reliability.
-
 With exceptions for drafts or works-in-progress, generally it is expected that
 a pull request pass the full continuous integration (CI) suite before core team
-members will perform an in-depth review.
-
-One frequent challenge with CI setups is replicating failures in local
-development environments. Tock goes to great lengths to mitigate this as much
-as possible. Within reason, the inability to replicate a CI test in a local
-development environment shall be considered a bug (however, it is reasonable
-that local CI requires the install of non-trivial tooling, so long as there is
-a well-documented, reliable path to set up the tooling locally).
-
-### CI Organization
-
-All CI is driven by `make` rules.
-
-Generally, there are a series of fine-grained targets that do the actual tests,
-and then a meta layer of rules that are invoked depending on context.
-
-#### The short answer: `make prepush`
-This is a meta-target that runs what Tock considers the "standard developer CI".
-This is the rule that should be run locally before submitting PRs.
-It runs the quicker jobs that catch the majority of small errors.
-Developers are encouraged to consider wiring this to the
-[git pre-push hook](https://git-scm.com/book/en/v2/Customizing-Git-Git-Hooks)
-to run automatically when pushing upstream.
-
-#### The complete CI setup
-
-All CI is required to support the possibility of parallel make invocation (i.e.
-`make -jN`), but is not required to handle multiple independent make processes.
-
-##### `ci-job-*`
-To the extent reasonable, individual tests are broken into small atomic units.
-All actionable `make` recipes that run tests **must** be in `ci-job-*` rules.
-These perform individual, logical actions related only to testing.
-These rules **must not** perform any one-off or setup operations.
-No automated tooling should invoke job rules directly.
-If a CI check fails, developers should be able to run the failed `ci-job-*`
-locally, although in certain cases this may require installing supporting
-tooling.
-
-##### `ci-setup-*`
-These are rules that run any required setup for jobs to succeed.
-They may install arbitrary packages or do any other significant labor.
-Many jobs may rely on the same setup target.
-To the extent possible, setup targets should cache their results to avoid
-re-execution.
-Setup targets **should** handle upgrades automatically; this may include
-automatically clearing caches or other artifacts if needed.
-Setup targets **may** handle downgrades, but developers working on experimental
-branches may be required to handle these cases manually.
-Setup targets are permitted to expect "total ownership" of the directories they
-create and manage.
-
-Setup rules may vary between runner and local environments, as they may perform
-automatic and possibly invasive (e.g. apt install) operations on runners.
-
-When run locally, setup targets **must** prompt users prior to system-wide
-persistent changes.
-These prompts **should** be rare, as example, asking the user to install
-system-wide development packages needed for a build.
-These prompts **must not** generate on every invocation of the setup rule;
-that is, setup rules **must** first check if the install has already been
-completed and not prompt the user in that case.
-If an update or upgrade is required, setup targets **must** prompt before
-installing.
-
-##### `ci-runner-*[-*]`
-These are targets like `ci-runner-docs` and `ci-runner-github`.
-They represent exactly what is run by various CI runners.
-For platform with multiple CI rules, like GitHub, the `ci-runner-github` is a
-meta target that runs all GitHub checks, while `ci-runner-github-*` are the
-rules that match the individual runners.
-These targets **must** execute correctly on a local development environment.
-Small deviations in behavior between the runner and local execution are
-permitted if needed, but should be kept to a minimum.
-
-##### `ci-all`
-A meta target that runs every piece of CI possible.
-If this passes locally, all upstream CI checks should pass.
+members will perform an in-depth review. Authors should run `make prepush`
+locally before submitting a pull request. See [Tock Continuous Integration](CI.md)
+for how CI is organized and how to reproduce CI failures locally.
 
 
 ## Comments and Review Criteria
@@ -307,129 +218,9 @@ review principles that will be used when evaluating pull requests.
 
 ### `unsafe` Code
 
-All `unsafe` usage MUST be accompanied by Safety comments. These comments
-discuss exactly why the `unsafe` code is necessary and what checks are needed
-and completed to ensure the use of `unsafe` does not trigger undefined
-behavior.
-
-The core of these comments are invariants which `unsafe` code expects to be
-upheld.
-
-- Invariants should be succinct and specific.
-- Invariants should be minimal in scope.
-
-There are several fundamental types of `unsafe` code, each with their own
-template for Safety comments:
-
-#### Declaration of `unsafe` Functions, Associated Functions, and Methods
-
-On function and method declarations, the primary purpose of the `unsafe`
-keyword is to indicate that there are invariants the **caller** of the
-function is obligated to uphold.
-
-- The Safety comment for a function MUST express all of the invariants a
-  caller is assumed to uphold.
-
-`unsafe fn`s must use the following template for a Safety comment:
-
-    /// High-level summary of function behavior.
-    ///
-    /// [optional]: Additional non-safety documentation.
-    ///
-    /// # Safety
-    ///
-    /// Caller requirements for the use of this function to be safe.
-
-Here is an example of a Safety comment for a method declaration:
-
-    /// Set the return value the process will see after a syscall.
-    ///
-    /// This should only be called after a process has called a syscall.
-    ///
-    /// The process to set the return value for is specified by the `state`
-    /// value. The `return_value` is the value that should be passed to the
-    /// process so that when it resumes executing it knows the return value of
-    /// the syscall it called.
-    ///
-    /// # Safety
-    ///
-    /// [`accessible_memory_start`, `app_brk`) define a range of valid,
-    /// readable, and writeable memory that belongs to this process. This
-    /// function has exclusive access to this memory range during operation.
-    ///
-    /// - `accessible_memory_start` must be a valid pointer to process memory.
-    /// - `app_brk - 1` must be a valid pointer to process memory.
-    /// - `app_brk` > `accessible_memory_start`.
-    /// - `accessible_memory_start` is aligned to the native word type.
-    /// - No Rust references exist to [`accessible_memory_start`, `app_brk`).
-    unsafe fn set_syscall_return_value(
-        &self,
-        accessible_memory_start: *const u8,
-        app_brk: *const u8,
-        state: &mut Self::StoredState,
-        return_value: SyscallReturn,
-    ) -> Result<(), ()>;
-
-
-#### Implementation of `unsafe` Trait Methods
-
-For a trait method being implemented, you should **not** include a Safety
-comment, as the canonical reference is in the trait definition. Comments with
-additional information regarding how this specific implementation adheres to
-the callee requirements should generally be included in the implementation
-body. Method `impl`s MUST NOT introduce any new caller Safety requirements.
-
-#### `unsafe` Code Blocks
-
-Rust requires that whenever an implementation performs an `unsafe` operation
-it be encapsulated in an `unsafe` code block. Generally, `unsafe` code blocks
-should be minimal and restricted to one operation.
-
-We do not enforce strictly one operation per block (i.e.,
-[clippy's multiple_unsafe_ops_per_block][clippy-mult-unsafe]) and permit
-grouping of operations where the _reasoning_ around all of the grouped
-`unsafe` operations are the same. When multiple operations are grouped in one
-block, the Safety comment must explain how each operation's invariants are
-upheld.
-
-Each `unsafe` code block must have its own Safety comment that adheres to the
-following template:
-
-    // [optional]: Any generic code comments unrelated to Safety concerns.
-    //
-    // SAFETY: Explanation of how all required safety requirements are met.
-
-The following is an example of a common-case Safety comment:
-
-    // Get a reference to the slice of `GrantPointerEntry`s.
-    //
-    // SAFETY: This is safe, as `grant_pointers_memory_location` is aligned to a
-    // `GrantPointerEntry`, and we ensured there is space for
-    // `grant_ptrs_num` of `GrantPointerEntry`s allocated.
-    let grant_pointers_uninit: &mut [MaybeUninit<GrantPointerEntry>] =
-        unsafe { slice::from_raw_parts_mut(grant_pointers_memory_location, grant_ptrs_num) };
-
-The following is an example of a grouped Safety comment. The multiple
-requirements are listed.
-
-    // SAFETY: These pointer reads require offsetting the pointer and then
-    // using it to access memory. These both require the pointers to remain
-    // valid, point to allocated memory, and be aligned.
-    // - The memory is valid and allocated because we ensured there is room
-    //   for the stack frame at the stack pointer and that it is within
-    //   process memory.
-    // - We verified the `new_stack_pointer` is properly aligned, and the
-    //   offset pointers will be aligned as well.
-    let (r0, r1, r2, r3, yield_pc, psr) = unsafe {
-        (
-            ptr::read(new_stack_pointer.add(0)),
-            ptr::read(new_stack_pointer.add(1)),
-            ptr::read(new_stack_pointer.add(2)),
-            ptr::read(new_stack_pointer.add(3)),
-            ptr::read(new_stack_pointer.add(6)),
-            ptr::read(new_stack_pointer.add(7)),
-        )
-    };
+All `unsafe` usage MUST be accompanied by Safety comments. See
+[Unsafe Code in Tock](UnsafeCode.md) for the required format of Safety
+comments.
 
 ### Review Guide by Repository Subsystem
 
@@ -624,4 +415,3 @@ experimental or archived.
 
 
 [rust-valid-ptr]: https://doc.rust-lang.org/std/ptr/index.html
-[clippy-mult-unsafe]: https://rust-lang.github.io/rust-clippy/master/index.html#multiple_unsafe_ops_per_block
