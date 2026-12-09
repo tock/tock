@@ -46,13 +46,14 @@ static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterI
     SingleThreadValue::new();
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<1_000_000>>;
 
 /// Supported drivers by the platform
 pub struct Psc3Plattform {
     ipc: kernel::ipc::IPC<{ NUM_PROCS as u8 }>,
     console: &'static capsules_core::console::Console<'static>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm33::systick::SysTick<cortexm33::systick::FixedHz<1_000_000>>,
+    systick: SchedulerTimerInUse,
     alarm: &'static capsules_core::alarm::AlarmDriver<
         'static,
         VirtualMuxAlarm<'static, Tcpwm0<'static>>,
@@ -88,7 +89,7 @@ impl KernelResources<Psc3<'static, Psc3DefaultPeripherals<'static>>> for Psc3Pla
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<1_000_000>>;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

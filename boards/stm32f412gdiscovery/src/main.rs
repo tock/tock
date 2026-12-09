@@ -57,6 +57,9 @@ type RngDriver = components::rng::RngComponentType<stm32f412g::trng::Trng<'stati
 type ScreenDriver = components::screen::ScreenComponentType;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<
+    cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -81,9 +84,7 @@ struct STM32F412GDiscovery {
     rng: &'static RngDriver,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick<
-        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
-    >,
+    systick: SchedulerTimerInUse,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -121,9 +122,7 @@ impl
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick<
-        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
-    >;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

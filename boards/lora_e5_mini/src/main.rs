@@ -46,6 +46,9 @@ const NUM_PROCS: usize = 4;
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<
+    cortexm4::systick::FixedHz<{ (MSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+>;
 
 /// Resources for when a board panics used by io.rs.
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
@@ -64,9 +67,7 @@ kernel::stack_size! {0x2000}
 /// capsules for this platform.
 struct LoraE5Mini {
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick<
-        cortexm4::systick::FixedHz<{ (MSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
-    >,
+    systick: SchedulerTimerInUse,
     console: &'static capsules_core::console::Console<'static>,
     led: &'static capsules_core::led::LedDriver<
         'static,
@@ -124,9 +125,7 @@ impl
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick<
-        cortexm4::systick::FixedHz<{ (MSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
-    >;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

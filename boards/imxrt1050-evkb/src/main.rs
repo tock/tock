@@ -72,6 +72,7 @@ static BOOT_HDR: [u8; 8192] = boot_header::BOOT_HDR;
 kernel::stack_size! {0x2000}
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>;
 
 // const NUM_LEDS: usize = 1;
 
@@ -94,7 +95,7 @@ struct Imxrt1050EVKB {
     ninedof: &'static capsules_extra::ninedof::NineDof<'static>,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>,
+    systick: SchedulerTimerInUse,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -123,7 +124,7 @@ impl KernelResources<imxrt10xx::chip::Imxrt10xx<imxrt10xx::chip::Imxrt10xxDefaul
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

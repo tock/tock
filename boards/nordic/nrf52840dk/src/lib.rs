@@ -172,7 +172,6 @@ type SpiHw = nrf52840::spi::SPIM<'static>;
 type TemperatureHw = nrf52840::temperature::Temp<'static>;
 type AesHw = nrf52840::aes::AesECB<'static>;
 type RadioHw = nrf52840::ieee802154_radio::Radio<'static>;
-type SystickHw = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
 
 type BleDriver = components::ble::BLEComponentType<BleHw, AlarmHw>;
 type ButtonDriver = components::button::ButtonComponentType<ButtonHw>;
@@ -221,6 +220,7 @@ pub type Eui64Driver = components::eui64::Eui64ComponentType;
 pub type UdpDriver = components::udp_driver::UDPDriverComponentType;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
 
 /// Supported drivers by the platform
 pub struct Platform {
@@ -241,7 +241,7 @@ pub struct Platform {
     spi_controller: &'static SpiControllerDriver,
     kv_driver: &'static KVDriver,
     scheduler: &'static SchedulerInUse,
-    systick: SystickHw,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -274,7 +274,7 @@ impl KernelResources<ChipHw> for Platform {
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = SystickHw;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

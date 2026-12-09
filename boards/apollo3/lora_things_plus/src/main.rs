@@ -148,6 +148,7 @@ type SignatureVerifyInMemoryKeys =
     >;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -195,7 +196,7 @@ struct LoRaThingsPlus {
         >,
     >,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>,
+    systick: SchedulerTimerInUse,
     kv_driver: &'static capsules_extra::kv_driver::KVStoreDriver<
         'static,
         capsules_extra::virtualizers::virtual_kv::VirtualKVPermissions<
@@ -380,7 +381,7 @@ impl KernelResources<apollo3::chip::Apollo3<Apollo3DefaultPeripherals>> for LoRa
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

@@ -70,7 +70,7 @@ impl KernelResources<Rp2040<'static, Rp2040DefaultPeripherals<'static>>> for Ras
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = raspberry_pi_pico::SchedulerInUse;
-    type SchedulerTimer = raspberry_pi_pico::SysTickHw;
+    type SchedulerTimer = raspberry_pi_pico::SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

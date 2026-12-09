@@ -47,6 +47,9 @@ const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
 kernel::stack_size! {0x2000}
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<
+    cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -66,9 +69,7 @@ struct WeactF401CC {
     >,
     gpio: &'static capsules_core::gpio::GPIO<'static, stm32f401cc::gpio::Pin<'static>>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick<
-        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
-    >,
+    systick: SchedulerTimerInUse,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -97,9 +98,7 @@ impl KernelResources<stm32f401cc::chip::Stm32f4xx<'static, Stm32f401ccDefaultPer
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick<
-        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
-    >;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

@@ -84,6 +84,7 @@ type Ieee802154Driver = components::ieee802154::Ieee802154ComponentType<
 >;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
 
 //------------------------------------------------------------------------------
 // SYSCALL DRIVER TYPE DEFINITIONS
@@ -125,7 +126,7 @@ pub struct Platform {
     analog_comparator: &'static AnalogComparatorDriver,
     alarm: &'static AlarmDriver,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -157,7 +158,7 @@ impl KernelResources<nrf52840::chip::NRF52<'static, Nrf52840DefaultPeripherals<'
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 

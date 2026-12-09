@@ -54,6 +54,7 @@ type HumidityDriver = components::humidity::HumidityComponentType<SI7021Sensor>;
 type RngDriver = components::rng::RngComponentType<sam4l::trng::Trng<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -91,7 +92,7 @@ struct Hail {
     crc: &'static capsules_extra::crc::CrcDriver<'static, sam4l::crccu::Crccu<'static>>,
     dac: &'static capsules_extra::dac::Dac<'static>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -132,7 +133,7 @@ impl KernelResources<sam4l::chip::Sam4l<Sam4lDefaultPeripherals>> for Hail {
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -568,7 +569,7 @@ unsafe fn start() -> (
         crc,
         dac,
         scheduler,
-        systick: cortexm4::systick::SysTick::new(),
+        systick: SchedulerTimerInUse::new(),
     };
 
     // Setup the UART bus for nRF51 serialization..

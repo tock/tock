@@ -69,12 +69,12 @@ type TemperatureDriver = components::temperature::TemperatureComponentType<Tempe
 
 pub type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
 
-/// The SysTick runs from the 125 MHz system clock.
-pub type SysTickHw = cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>;
+pub type SchedulerTimerInUse =
+    cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>;
 
 /// Base drivers for the Raspberry Pi Pico boards
 pub struct Platform {
-    pub systick: SysTickHw,
+    pub systick: SchedulerTimerInUse,
     pub ipc: kernel::ipc::IPC<{ NUM_PROCS as u8 }>,
     pub scheduler: &'static SchedulerInUse,
     alarm: &'static capsules_core::alarm::AlarmDriver<

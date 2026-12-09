@@ -35,6 +35,7 @@ type GpioHw = stm32u545::gpio::Pin<'static>;
 type ChipHw =
     stm32u545::chip::Stm32u5xx<'static, stm32u545::chip::Stm32u5xxDefaultPeripherals<'static>>;
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
+type SchedulerTimerInUse = cortexm33::systick::SysTick;
 
 type GpioDriver = components::gpio::GpioComponentType<GpioHw>;
 
@@ -50,7 +51,7 @@ kernel::stack_size! {0x2000}
 struct NucleoU545RE {
     console: &'static capsules_core::console::Console<'static>,
     scheduler: &'static components::sched::round_robin::RoundRobinComponentType,
-    systick: cortexm33::systick::SysTick,
+    systick: SchedulerTimerInUse,
     led: &'static capsules_core::led::LedDriver<
         'static,
         kernel::hil::led::LedHigh<'static, stm32u545::gpio::Pin<'static>>,
@@ -121,7 +122,7 @@ impl KernelResources<ChipHw> for NucleoU545RE {
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = components::sched::round_robin::RoundRobinComponentType;
-    type SchedulerTimer = cortexm33::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -600,7 +601,7 @@ unsafe fn start() -> (
             console,
             scheduler: components::sched::round_robin::RoundRobinComponent::new(processes)
                 .finalize(components::round_robin_component_static!(NUM_PROCS)),
-            systick: cortexm33::systick::SysTick::new(),
+            systick: SchedulerTimerInUse::new(),
             led,
             i2c,
             button,

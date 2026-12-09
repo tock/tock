@@ -75,6 +75,7 @@ type ChipHw = Lpc55s69<'static, Lpc55s69DefaultPeripherals<'static>>;
 
 /// Static variables used by io.rs.
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
+type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<12_000_000>>;
 
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
     SingleThreadValue::new();
@@ -90,7 +91,7 @@ pub struct Lpc55s69evk {
     button: &'static capsules_core::button::Button<'static, lpc55s6x::gpio::GpioPin<'static>>,
     rng: &'static components::rng::RngComponentType<lpc55s6x::rng::RNG<'static>>,
     scheduler: &'static RoundRobinSched<'static>,
-    systick: cortexm33::systick::SysTick<cortexm33::systick::FixedHz<12_000_000>>,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Lpc55s69evk {
@@ -115,7 +116,7 @@ impl KernelResources<Lpc55s69<'static, Lpc55s69DefaultPeripherals<'static>>> for
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = RoundRobinSched<'static>;
-    type SchedulerTimer = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<12_000_000>>;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
