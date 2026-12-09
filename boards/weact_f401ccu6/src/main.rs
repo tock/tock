@@ -66,7 +66,9 @@ struct WeactF401CC {
     >,
     gpio: &'static capsules_core::gpio::GPIO<'static, stm32f401cc::gpio::Pin<'static>>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -95,7 +97,9 @@ impl KernelResources<stm32f401cc::chip::Stm32f4xx<'static, Stm32f401ccDefaultPer
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -495,9 +499,7 @@ unsafe fn start() -> (
         alarm,
         gpio,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(
-            (HSI_FREQUENCY_MHZ * 1_000_000) as u32,
-        ),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     debug!("Initialization complete. Entering main loop");

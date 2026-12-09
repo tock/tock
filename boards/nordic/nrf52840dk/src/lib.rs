@@ -172,7 +172,7 @@ type SpiHw = nrf52840::spi::SPIM<'static>;
 type TemperatureHw = nrf52840::temperature::Temp<'static>;
 type AesHw = nrf52840::aes::AesECB<'static>;
 type RadioHw = nrf52840::ieee802154_radio::Radio<'static>;
-type SystickHw = cortexm4::systick::SysTick;
+type SystickHw = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
 
 type BleDriver = components::ble::BLEComponentType<BleHw, AlarmHw>;
 type ButtonDriver = components::button::ButtonComponentType<ButtonHw>;
@@ -958,7 +958,7 @@ pub unsafe fn start_no_pconsole() -> (
         spi_controller,
         kv_driver,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     base_peripherals.adc.calibrate();

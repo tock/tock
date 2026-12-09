@@ -176,7 +176,7 @@ pub struct Platform {
     analog_comparator: &'static AnalogComparatorDriver,
     alarm: &'static AlarmDriver,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -207,7 +207,7 @@ impl KernelResources<nrf52832::chip::NRF52<'static, Nrf52832DefaultPeripherals<'
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -510,7 +510,7 @@ pub unsafe fn start() -> (
             &memory_allocation_capability,
         ),
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     let _ = platform.pconsole.start();

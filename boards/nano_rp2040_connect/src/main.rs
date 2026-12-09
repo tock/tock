@@ -99,7 +99,7 @@ pub struct NanoRP2040Connect {
     >,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm0p::systick::SysTick,
+    systick: cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>,
 }
 
 impl SyscallDriverLookup for NanoRP2040Connect {
@@ -127,7 +127,7 @@ impl KernelResources<Rp2040<'static, Rp2040DefaultPeripherals<'static>>> for Nan
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm0p::systick::SysTick;
+    type SchedulerTimer = cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -607,7 +607,7 @@ pub unsafe fn start() -> (
         ninedof,
 
         scheduler,
-        systick: cortexm0p::systick::SysTick::new_with_calibration(125_000_000),
+        systick: cortexm0p::systick::SysTick::new_fixed_frequency(),
     };
 
     let platform_type = match peripherals.sysinfo.get_platform() {

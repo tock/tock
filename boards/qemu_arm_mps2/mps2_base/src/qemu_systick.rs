@@ -54,46 +54,31 @@
 //! mechanism (not a hard real-time guarantee), that's a minor, self-
 //! correcting inaccuracy -- far preferable to the alternative.
 
-use core::cell::Cell;
 use core::num::NonZeroU32;
 
-use cortexm::systick::SysTick;
+use cortexm::systick::{FixedHz, SysTick};
 use kernel::platform::scheduler_timer::SchedulerTimer;
+
+/// The SysTick on the MPS2 machines runs from the fixed system clock.
+type InnerSysTick = SysTick<FixedHz<{ qemu_arm_mps2::SYSCLK_FRQ }>>;
 
 /// Wraps a [`SysTick`] to work around a QEMU SysTick emulation bug -- see
 /// the module documentation.
 pub struct QemuMps2SysTick {
-    inner: SysTick,
-    /// `start()`'s own copy of the configured frequency, in Hertz, used to
-    /// convert the requested timeslice into a `SYST_RVR` reload value.
-    /// Independent of (but always set to the same value as) whatever `inner`
-    /// was calibrated with, since `inner`'s own copy is private -- `inner`
-    /// still needs its real calibration for the `get_remaining_us()`,
-    /// `arm()`, and `disarm()` calls this forwards to it unchanged.
-    hertz: Cell<u32>,
+    inner: InnerSysTick,
 }
 
 impl QemuMps2SysTick {
-    /// `inner` should already be calibrated (e.g. via
-    /// [`SysTick::new_with_calibration`]) with the same `clock_speed` passed
-    /// here.
-    pub fn new(inner: SysTick, clock_speed: u32) -> Self {
+    pub fn new() -> Self {
         Self {
-            inner,
-            hertz: Cell::new(clock_speed),
+            inner: SysTick::new_fixed_frequency(),
         }
     }
 }
 
 impl SchedulerTimer for QemuMps2SysTick {
     fn start(&self, us: NonZeroU32) {
-        // Same conversion as the wrapped driver's own `start()`; see its
-        // comment for why this goes through u64.
-        let reload = {
-            let us = us.get() as u64;
-            let hertz = self.hertz.get() as u64;
-            hertz * us / 1_000_000
-        };
+        let reload = self.inner.us_to_reload(us.get());
 
         // Update the limit for the *next* natural wrap -- never touch
         // `SYST_CVR`, which is exactly what triggers the QEMU bug (see the
@@ -101,7 +86,7 @@ impl SchedulerTimer for QemuMps2SysTick {
         // setting reload before value`, as the wrapped driver's own
         // comment notes, but there is no "value" (`SYST_CVR`) write here to
         // order against.
-        self.inner.reload(reload as u32);
+        self.inner.reload(reload);
 
         // Ensure the counter is enabled and generating interrupts. On every
         // call after the first, this is a no-op rewrite of bits already set

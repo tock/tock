@@ -81,7 +81,9 @@ struct STM32F412GDiscovery {
     rng: &'static RngDriver,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -119,7 +121,9 @@ impl
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -837,9 +841,7 @@ unsafe fn start() -> (
         rng,
 
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(
-            (HSI_FREQUENCY_MHZ * 1_000_000) as u32,
-        ),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     // // Optional kernel tests

@@ -93,7 +93,7 @@ struct STM32F3Discovery {
         &'static capsules_extra::nonvolatile_storage_driver::NonvolatileStorage<'static>,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<cortexm4::systick::FixedHz<8_000_000>>,
     watchdog: &'static wdt::WindoWdg<'static>,
 }
 
@@ -135,7 +135,7 @@ impl
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<8_000_000>>;
     type WatchDog = wdt::WindoWdg<'static>;
     type ContextSwitchCallback = ();
 
@@ -856,7 +856,7 @@ unsafe fn start() -> (
 
         scheduler,
         // Systick uses the HSI, which runs at 8MHz
-        systick: cortexm4::systick::SysTick::new_with_calibration(8_000_000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
         watchdog: &peripherals.watchdog,
     };
 

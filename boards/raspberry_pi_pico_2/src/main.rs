@@ -86,7 +86,7 @@ pub struct RaspberryPiPico2 {
     ipc: kernel::ipc::IPC<{ NUM_PROCS as u8 }>,
     console: &'static capsules_core::console::Console<'static>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm33::systick::SysTick,
+    systick: cortexm33::systick::SysTick<cortexm33::systick::FixedHz<125_000_000>>,
     alarm: &'static capsules_core::alarm::AlarmDriver<
         'static,
         VirtualMuxAlarm<'static, rp2350::timer::RPTimer<'static>>,
@@ -116,7 +116,7 @@ impl KernelResources<Rp2350<'static, Rp2350DefaultPeripherals<'static>>> for Ras
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm33::systick::SysTick;
+    type SchedulerTimer = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<125_000_000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -450,7 +450,7 @@ pub unsafe fn main() {
         gpio,
         led,
         scheduler,
-        systick: cortexm33::systick::SysTick::new_with_calibration(125_000_000),
+        systick: cortexm33::systick::SysTick::new_fixed_frequency(),
     };
 
     kernel::debug!("Initialization complete. Enter main loop");

@@ -64,7 +64,9 @@ kernel::stack_size! {0x2000}
 /// capsules for this platform.
 struct LoraE5Mini {
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (MSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >,
     console: &'static capsules_core::console::Console<'static>,
     led: &'static capsules_core::led::LedDriver<
         'static,
@@ -122,7 +124,9 @@ impl
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (MSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -453,9 +457,7 @@ pub unsafe fn main() {
 
     let lora_e5_mini = LoraE5Mini {
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(
-            (MSI_FREQUENCY_MHZ * 1_000_000) as u32,
-        ),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
         console,
         led,
         alarm,

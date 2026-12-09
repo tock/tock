@@ -281,10 +281,7 @@ where
         Platform {
             console,
             scheduler,
-            systick: QemuMps2SysTick::new(
-                cortexm::systick::SysTick::new_with_calibration(qemu_arm_mps2::SYSCLK_FRQ),
-                qemu_arm_mps2::SYSCLK_FRQ,
-            ),
+            systick: QemuMps2SysTick::new(),
             led,
             alarm,
             spi,

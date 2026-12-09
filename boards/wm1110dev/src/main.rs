@@ -128,7 +128,7 @@ pub struct Platform {
     lr1110_gpio: &'static Lr1110GpioDriver,
     lr1110_spi: &'static SpiControllerDriver,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -162,7 +162,7 @@ impl KernelResources<nrf52::chip::NRF52<'static, Nrf52840DefaultPeripherals<'sta
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -534,7 +534,7 @@ pub unsafe fn start() -> (
             &memory_allocation_capability,
         ),
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
         temperature,
         humidity,
         lr1110_spi,

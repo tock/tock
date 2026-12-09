@@ -52,7 +52,7 @@ pub struct Psc3Plattform {
     ipc: kernel::ipc::IPC<{ NUM_PROCS as u8 }>,
     console: &'static capsules_core::console::Console<'static>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm33::systick::SysTick,
+    systick: cortexm33::systick::SysTick<cortexm33::systick::FixedHz<1_000_000>>,
     alarm: &'static capsules_core::alarm::AlarmDriver<
         'static,
         VirtualMuxAlarm<'static, Tcpwm0<'static>>,
@@ -88,7 +88,7 @@ impl KernelResources<Psc3<'static, Psc3DefaultPeripherals<'static>>> for Psc3Pla
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm33::systick::SysTick;
+    type SchedulerTimer = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<1_000_000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -354,7 +354,7 @@ pub unsafe fn start() -> (
         console,
         alarm,
         scheduler,
-        systick: cortexm33::systick::SysTick::new_with_calibration(1_000_000),
+        systick: cortexm33::systick::SysTick::new_fixed_frequency(),
         led,
         button,
         gpio,

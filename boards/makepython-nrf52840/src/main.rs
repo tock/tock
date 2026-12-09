@@ -164,7 +164,7 @@ pub struct Platform {
     screen: &'static ScreenDriver,
     udp_driver: &'static UdpDriver,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -197,7 +197,7 @@ impl KernelResources<nrf52::chip::NRF52<'static, Nrf52840DefaultPeripherals<'sta
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -830,7 +830,7 @@ pub unsafe fn start() -> (
             &memory_allocation_capability,
         ),
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     // Configure the USB stack to enable a serial port over CDC-ACM.

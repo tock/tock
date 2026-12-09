@@ -90,7 +90,7 @@ pub struct Lpc55s69evk {
     button: &'static capsules_core::button::Button<'static, lpc55s6x::gpio::GpioPin<'static>>,
     rng: &'static components::rng::RngComponentType<lpc55s6x::rng::RNG<'static>>,
     scheduler: &'static RoundRobinSched<'static>,
-    systick: cortexm33::systick::SysTick,
+    systick: cortexm33::systick::SysTick<cortexm33::systick::FixedHz<12_000_000>>,
 }
 
 impl SyscallDriverLookup for Lpc55s69evk {
@@ -115,7 +115,7 @@ impl KernelResources<Lpc55s69<'static, Lpc55s69DefaultPeripherals<'static>>> for
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = RoundRobinSched<'static>;
-    type SchedulerTimer = cortexm33::systick::SysTick;
+    type SchedulerTimer = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<12_000_000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -432,7 +432,7 @@ unsafe fn start() -> (
         led,
         rng,
         scheduler,
-        systick: cortexm33::systick::SysTick::new_with_calibration(12_000_000),
+        systick: cortexm33::systick::SysTick::new_fixed_frequency(),
     };
 
     // These symbols are defined in the linker script.

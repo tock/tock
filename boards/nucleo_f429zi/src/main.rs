@@ -84,7 +84,9 @@ struct NucleoF429ZI {
     rng: &'static RngDriver,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >,
     can: &'static capsules_extra::can::CanCapsule<'static, stm32f429zi::can::Can<'static>>,
     date_time: &'static capsules_extra::date_time::DateTimeCapsule<
         'static,
@@ -128,7 +130,9 @@ impl
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<
+        cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+    >;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -713,9 +717,7 @@ unsafe fn start() -> (
         rng,
 
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(
-            (HSI_FREQUENCY_MHZ * 1_000_000) as u32,
-        ),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
         can,
         date_time,
     };

@@ -110,7 +110,7 @@ pub struct PicoExplorerBase {
     screen: &'static capsules_extra::screen::screen::Screen<'static>,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm0p::systick::SysTick,
+    systick: cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>,
 }
 
 impl SyscallDriverLookup for PicoExplorerBase {
@@ -139,7 +139,7 @@ impl KernelResources<Rp2040<'static, Rp2040DefaultPeripherals<'static>>> for Pic
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm0p::systick::SysTick;
+    type SchedulerTimer = cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -688,7 +688,7 @@ pub unsafe fn start() -> (
         button,
         screen,
         scheduler,
-        systick: cortexm0p::systick::SysTick::new_with_calibration(125_000_000),
+        systick: cortexm0p::systick::SysTick::new_fixed_frequency(),
     };
 
     let platform_type = match peripherals.sysinfo.get_platform() {

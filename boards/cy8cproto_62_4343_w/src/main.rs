@@ -58,7 +58,7 @@ pub struct Cy8cproto0624343w {
     button: &'static capsules_core::button::Button<'static, GpioPin<'static>>,
     gpio: &'static capsules_core::gpio::GPIO<'static, psoc62xa::gpio::GpioPin<'static>>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm0p::systick::SysTick,
+    systick: cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<8_000_000>>,
 }
 
 impl SyscallDriverLookup for Cy8cproto0624343w {
@@ -82,7 +82,7 @@ impl KernelResources<Psoc62xa<'static, PsoC62xaDefaultPeripherals<'static>>> for
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm0p::systick::SysTick;
+    type SchedulerTimer = cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<8_000_000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -334,7 +334,7 @@ pub unsafe fn main() {
         button,
         gpio,
         // Currently, the CPU runs at 8MHz, that being the frequency of the IMO.
-        systick: cortexm0p::systick::SysTick::new_with_calibration(8_000_000),
+        systick: cortexm0p::systick::SysTick::new_fixed_frequency(),
     };
 
     PANIC_RESOURCES.get().map(|resources| {

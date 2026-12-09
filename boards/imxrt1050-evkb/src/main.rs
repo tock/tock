@@ -94,7 +94,7 @@ struct Imxrt1050EVKB {
     ninedof: &'static capsules_extra::ninedof::NineDof<'static>,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm7::systick::SysTick,
+    systick: cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -123,7 +123,7 @@ impl KernelResources<imxrt10xx::chip::Imxrt10xx<imxrt10xx::chip::Imxrt10xxDefaul
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm7::systick::SysTick;
+    type SchedulerTimer = cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -498,7 +498,7 @@ unsafe fn start() -> (
         gpio,
 
         scheduler,
-        systick: cortexm7::systick::SysTick::new_with_calibration(792_000_000),
+        systick: cortexm7::systick::SysTick::new_fixed_frequency(),
     };
 
     // Optional kernel tests

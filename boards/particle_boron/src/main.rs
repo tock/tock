@@ -126,7 +126,7 @@ pub struct Platform {
     i2c_master_slave: &'static I2CMasterSlaveDriver,
     alarm: &'static AlarmDriver,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -159,7 +159,7 @@ impl KernelResources<nrf52840::chip::NRF52<'static, Nrf52840DefaultPeripherals<'
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -616,7 +616,7 @@ pub unsafe fn start_particle_boron() -> (
         ),
         i2c_master_slave,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     let chip = static_init!(
