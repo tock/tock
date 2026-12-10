@@ -105,9 +105,11 @@ impl<I: 'static + i2c::I2CMaster<'static>, CAP: MemoryAllocationCapability + 'st
         let accelerometer_i2c = static_buffer
             .0
             .write(I2CDevice::new(self.i2c_mux, self.accelerometer_i2c_address));
+        accelerometer_i2c.setup();
         let magnetometer_i2c = static_buffer
             .1
             .write(I2CDevice::new(self.i2c_mux, self.magnetometer_i2c_address));
+        magnetometer_i2c.setup();
 
         let grant = self
             .board_kernel

@@ -55,7 +55,7 @@
 //! struct NewChipStruct {};
 //!
 //! impl<'a, C> hil::flash::HasClient<'a, C> for NewChipStruct {
-//!     fn set_client(&'a self, client: &'a C) { }
+//!     fn set_client(&self, client: &'a C) { }
 //! }
 //!
 //! impl hil::flash::Flash for NewChipStruct {
@@ -109,7 +109,7 @@ pub enum Error {
 pub trait HasClient<'a, C> {
     /// Set the client for this flash peripheral. The client will be called
     /// when operations complete.
-    fn set_client(&'a self, client: &'a C);
+    fn set_client(&self, client: &'a C);
 }
 
 /// A page of writable persistent flash memory.

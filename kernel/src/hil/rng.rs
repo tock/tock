@@ -130,7 +130,7 @@ pub trait Rng<'a> {
     ///   - FAIL: There will be a randomness_available callback, which
     ///     may or may not return an error code.
     fn cancel(&self) -> Result<(), ErrorCode>;
-    fn set_client(&'a self, _: &'a dyn Client);
+    fn set_client(&self, _: &'a dyn Client);
 }
 
 /// An [Rng] client

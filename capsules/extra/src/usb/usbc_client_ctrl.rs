@@ -168,26 +168,32 @@ impl<'a, 'b, U: hil::usb::UsbController<'a>> ClientCtrl<'a, 'b, U> {
     }
 
     #[inline]
-    fn descriptor_buf(&'a self) -> &'a [Cell<u8>] {
+    fn descriptor_buf(&self) -> &[Cell<u8>] {
         &self.descriptor_storage
     }
 
-    pub fn enable(&'a self) {
-        // Set up the default control endpoint
+    /// Register the control endpoint's buffer with the controller. Call this
+    /// once immediately after `new()`, before the controller ever calls
+    /// `enable()`, since the controller retains this buffer reference for as
+    /// long as it is in use.
+    pub fn setup(&'a self) {
         self.controller
             .endpoint_set_ctrl_buffer(&self.ctrl_buffer.buf);
+    }
+
+    pub fn enable(&self) {
         self.controller
             .enable_as_device(hil::usb::DeviceSpeed::Full); // must be Full for Bulk transfers
         self.controller
             .endpoint_out_enable(TransferType::Control, 0);
     }
 
-    pub fn attach(&'a self) {
+    pub fn attach(&self) {
         self.controller.attach();
     }
 
     /// Handle a Control Setup transaction
-    pub fn ctrl_setup(&'a self, endpoint: usize) -> hil::usb::CtrlSetupResult {
+    pub fn ctrl_setup(&self, endpoint: usize) -> hil::usb::CtrlSetupResult {
         if endpoint != 0 {
             // For now we only support the default Control endpoint
             return hil::usb::CtrlSetupResult::ErrInvalidDeviceIndex;
@@ -233,7 +239,7 @@ impl<'a, 'b, U: hil::usb::UsbController<'a>> ClientCtrl<'a, 'b, U> {
     }
 
     fn handle_standard_device_request(
-        &'a self,
+        &self,
         endpoint: usize,
         request: StandardRequest,
     ) -> hil::usb::CtrlSetupResult {
@@ -324,7 +330,7 @@ impl<'a, 'b, U: hil::usb::UsbController<'a>> ClientCtrl<'a, 'b, U> {
     }
 
     fn handle_standard_interface_request(
-        &'a self,
+        &self,
         endpoint: usize,
         request: StandardRequest,
     ) -> hil::usb::CtrlSetupResult {
@@ -366,13 +372,13 @@ impl<'a, 'b, U: hil::usb::UsbController<'a>> ClientCtrl<'a, 'b, U> {
     }
 
     /// Allow the upper ctrl layer to set data for a CtrlIn response.
-    pub fn prepare_ctrl_in(&'a self, endpoint: usize, f: fn(&'a [Cell<u8>]) -> usize) {
+    pub fn prepare_ctrl_in(&self, endpoint: usize, f: fn(&[Cell<u8>]) -> usize) {
         let len = f(self.descriptor_buf());
         self.state[endpoint].set(State::CtrlIn(0, len));
     }
 
     /// Handle a Control In transaction
-    pub fn ctrl_in(&'a self, endpoint: usize) -> hil::usb::CtrlInResult {
+    pub fn ctrl_in(&self, endpoint: usize) -> hil::usb::CtrlInResult {
         match self.state[endpoint].get() {
             State::CtrlIn(start, end) => {
                 let len = end.saturating_sub(start);
@@ -402,7 +408,7 @@ impl<'a, 'b, U: hil::usb::UsbController<'a>> ClientCtrl<'a, 'b, U> {
     }
 
     /// Handle a Control Out transaction
-    pub fn ctrl_out(&'a self, endpoint: usize, _packet_bytes: u32) -> hil::usb::CtrlOutResult {
+    pub fn ctrl_out(&self, endpoint: usize, _packet_bytes: u32) -> hil::usb::CtrlOutResult {
         match self.state[endpoint].get() {
             State::CtrlOut => {
                 // Gamely accept the data
@@ -415,12 +421,12 @@ impl<'a, 'b, U: hil::usb::UsbController<'a>> ClientCtrl<'a, 'b, U> {
         }
     }
 
-    pub fn ctrl_status(&'a self, _endpoint: usize) {
+    pub fn ctrl_status(&self, _endpoint: usize) {
         // Entered Status stage
     }
 
     /// Handle the completion of a Control transfer
-    pub fn ctrl_status_complete(&'a self, endpoint: usize) {
+    pub fn ctrl_status_complete(&self, endpoint: usize) {
         // Control Read: IN request acknowledged
         // Control Write: status sent
 

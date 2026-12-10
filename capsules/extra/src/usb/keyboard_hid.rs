@@ -175,14 +175,24 @@ impl<'a, U: hil::usb::UsbController<'a>> KeyboardHid<'a, U> {
         self.client_ctrl.controller()
     }
 
-    pub fn set_client(&'a self, client: &'a dyn hil::usb_hid::Client<'a, [u8; 64]>) {
+    pub fn set_client(&self, client: &'a dyn hil::usb_hid::Client<'a, [u8; 64]>) {
         self.client.set(client);
+    }
+
+    /// Register the endpoint buffers with the controller. Call this once
+    /// immediately after `new()`, before the controller ever calls
+    /// `enable()`, since the controller retains these buffer references for
+    /// as long as they are in use.
+    pub fn setup(&'a self) {
+        self.client_ctrl.setup();
+        self.controller()
+            .endpoint_set_in_buffer(ENDPOINT_NUM, &self.buffers[IN_BUFFER].buf);
     }
 }
 
 impl<'a, U: hil::usb::UsbController<'a>> hil::usb_hid::UsbHid<'a, [u8; 64]> for KeyboardHid<'a, U> {
     fn send_buffer(
-        &'a self,
+        &self,
         send: &'static mut [u8; 64],
     ) -> Result<usize, (ErrorCode, &'static mut [u8; 64])> {
         let len = send.len();
@@ -193,7 +203,7 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb_hid::UsbHid<'a, [u8; 64]> for 
         Ok(len)
     }
 
-    fn send_cancel(&'a self) -> Result<&'static mut [u8; 64], ErrorCode> {
+    fn send_cancel(&self) -> Result<&'static mut [u8; 64], ErrorCode> {
         match self.send_buffer.take() {
             Some(buf) => Ok(buf),
             None => Err(ErrorCode::BUSY),
@@ -202,58 +212,57 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb_hid::UsbHid<'a, [u8; 64]> for 
 
     // Keyboard doesn't use receive so this is unimplemented.
     fn receive_buffer(
-        &'a self,
+        &self,
         _recv: &'static mut [u8; 64],
     ) -> Result<(), (ErrorCode, &'static mut [u8; 64])> {
         Ok(())
     }
 
     // Keyboard doesn't use receive so this is unimplemented.
-    fn receive_cancel(&'a self) -> Result<&'static mut [u8; 64], ErrorCode> {
+    fn receive_cancel(&self) -> Result<&'static mut [u8; 64], ErrorCode> {
         Err(ErrorCode::BUSY)
     }
 }
 
 impl<'a, U: hil::usb::UsbController<'a>> hil::usb::Client<'a> for KeyboardHid<'a, U> {
-    fn enable(&'a self) {
+    fn enable(&self) {
         // Set up the default control endpoint
         self.client_ctrl.enable();
 
-        // Setup buffers for IN data transfer.
-        self.controller()
-            .endpoint_set_in_buffer(ENDPOINT_NUM, &self.buffers[IN_BUFFER].buf);
+        // Enable IN data transfer. The endpoint buffer is registered once,
+        // in `setup()`.
         self.controller()
             .endpoint_in_out_enable(TransferType::Interrupt, ENDPOINT_NUM);
     }
 
-    fn attach(&'a self) {
+    fn attach(&self) {
         self.client_ctrl.attach();
     }
 
-    fn bus_reset(&'a self) {}
+    fn bus_reset(&self) {}
 
     /// Handle a Control Setup transaction.
-    fn ctrl_setup(&'a self, endpoint: usize) -> hil::usb::CtrlSetupResult {
+    fn ctrl_setup(&self, endpoint: usize) -> hil::usb::CtrlSetupResult {
         self.client_ctrl.ctrl_setup(endpoint)
     }
 
     /// Handle a Control In transaction
-    fn ctrl_in(&'a self, endpoint: usize) -> hil::usb::CtrlInResult {
+    fn ctrl_in(&self, endpoint: usize) -> hil::usb::CtrlInResult {
         self.client_ctrl.ctrl_in(endpoint)
     }
 
     /// Handle a Control Out transaction
-    fn ctrl_out(&'a self, _endpoint: usize, _packet_bytes: u32) -> hil::usb::CtrlOutResult {
+    fn ctrl_out(&self, _endpoint: usize, _packet_bytes: u32) -> hil::usb::CtrlOutResult {
         // self.client_ctrl.ctrl_out(endpoint, packet_bytes)
         hil::usb::CtrlOutResult::Ok
     }
 
-    fn ctrl_status(&'a self, endpoint: usize) {
+    fn ctrl_status(&self, endpoint: usize) {
         self.client_ctrl.ctrl_status(endpoint)
     }
 
     /// Handle the completion of a Control transfer
-    fn ctrl_status_complete(&'a self, endpoint: usize) {
+    fn ctrl_status_complete(&self, endpoint: usize) {
         self.client_ctrl.ctrl_status_complete(endpoint)
     }
 
@@ -265,7 +274,7 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb::Client<'a> for KeyboardHid<'a
     /// `hil::usb::InResult::Delay` from this function. That means we can use
     /// this as a callback to mean that the transmission finished by waiting
     /// until this function is called when we don't have anything left to send.
-    fn packet_in(&'a self, transfer_type: TransferType, _endpoint: usize) -> hil::usb::InResult {
+    fn packet_in(&self, transfer_type: TransferType, _endpoint: usize) -> hil::usb::InResult {
         match transfer_type {
             TransferType::Interrupt => {
                 self.send_buffer
@@ -300,7 +309,7 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb::Client<'a> for KeyboardHid<'a
     ///
     /// Unused for keyboard.
     fn packet_out(
-        &'a self,
+        &self,
         transfer_type: TransferType,
         _endpoint: usize,
         _packet_bytes: u32,
@@ -314,7 +323,7 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb::Client<'a> for KeyboardHid<'a
         }
     }
 
-    fn packet_transmitted(&'a self, endpoint: usize) {
+    fn packet_transmitted(&self, endpoint: usize) {
         self.send_buffer.take().map(|buf| {
             self.client.map(move |client| {
                 client.packet_transmitted(Ok(()), buf, endpoint);

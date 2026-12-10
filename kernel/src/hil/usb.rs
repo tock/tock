@@ -53,25 +53,25 @@ pub enum DeviceSpeed {
 
 /// USB controller client interface
 pub trait Client<'a> {
-    fn enable(&'a self);
-    fn attach(&'a self);
-    fn bus_reset(&'a self);
+    fn enable(&self);
+    fn attach(&self);
+    fn bus_reset(&self);
 
-    fn ctrl_setup(&'a self, endpoint: usize) -> CtrlSetupResult;
-    fn ctrl_in(&'a self, endpoint: usize) -> CtrlInResult;
-    fn ctrl_out(&'a self, endpoint: usize, packet_bytes: u32) -> CtrlOutResult;
-    fn ctrl_status(&'a self, endpoint: usize);
-    fn ctrl_status_complete(&'a self, endpoint: usize);
+    fn ctrl_setup(&self, endpoint: usize) -> CtrlSetupResult;
+    fn ctrl_in(&self, endpoint: usize) -> CtrlInResult;
+    fn ctrl_out(&self, endpoint: usize, packet_bytes: u32) -> CtrlOutResult;
+    fn ctrl_status(&self, endpoint: usize);
+    fn ctrl_status_complete(&self, endpoint: usize);
 
-    fn packet_in(&'a self, transfer_type: TransferType, endpoint: usize) -> InResult;
+    fn packet_in(&self, transfer_type: TransferType, endpoint: usize) -> InResult;
     fn packet_out(
-        &'a self,
+        &self,
         transfer_type: TransferType,
         endpoint: usize,
         packet_bytes: u32,
     ) -> OutResult;
 
-    fn packet_transmitted(&'a self, endpoint: usize);
+    fn packet_transmitted(&self, endpoint: usize);
 }
 
 #[derive(Debug)]

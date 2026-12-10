@@ -268,7 +268,7 @@ impl<'a, A: AES<'a, AES128> + AESCtr> TestAes128Ctr<'a, A> {
 impl<'a, A: AES<'a, AES128> + AESCtr> hil::symmetric_encryption::Client<'a>
     for TestAes128Ctr<'a, A>
 {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
         if self.use_source.get() {
             // Take back the source buffer
             self.source.put(source);
@@ -443,7 +443,7 @@ impl<'a, A: AES<'a, AES128> + AESCBC> TestAes128Cbc<'a, A> {
 impl<'a, A: AES<'a, AES128> + AESCBC> hil::symmetric_encryption::Client<'a>
     for TestAes128Cbc<'a, A>
 {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
         if self.use_source.get() {
             // Take back the source buffer
             self.source.put(source);
@@ -510,7 +510,7 @@ impl<'a, A: AES<'a, AES128> + AESCBC> CapsuleTest for TestAes128Cbc<'a, A> {
 impl<'a, A: AES<'a, AES128> + AESECB> hil::symmetric_encryption::Client<'a>
     for TestAes128Ecb<'a, A>
 {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
         if self.use_source.get() {
             // Take back the source buffer
             self.source.put(source);

@@ -45,7 +45,7 @@ pub trait Hasher<'a, const L: usize> {
     /// This callback is called when the data has been added to the hash
     /// engine.
     /// The callback should follow the `Client` `add_data_done` callback.
-    fn set_client(&'a self, client: &'a dyn Client<L>);
+    fn set_client(&self, client: &'a dyn Client<L>);
 
     /// Add data to the hash block. This is the data that will be used
     /// for the hash function.
@@ -88,7 +88,7 @@ pub trait Hasher<'a, const L: usize> {
     ///    - BUSY: The system is busy performing an operation. The caller should
     ///      expect a callback
     ///    - SIZE: The size of the `data` buffer is invalid
-    fn run(&'a self, hash: &'static mut [u8; L]) -> Result<(), (ErrorCode, &'static mut [u8; L])>;
+    fn run(&self, hash: &'static mut [u8; L]) -> Result<(), (ErrorCode, &'static mut [u8; L])>;
 
     /// Clear the internal state of the engine.
     /// This won't clear the buffers provided to this API, that is up to the

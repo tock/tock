@@ -249,7 +249,7 @@ impl hil::flash::Flash for AT24C<'_> {
 }
 
 impl<'a, C: hil::flash::Client<Self>> hil::flash::HasClient<'a, C> for AT24C<'a> {
-    fn set_client(&'a self, client: &'a C) {
+    fn set_client(&self, client: &'a C) {
         self.flash_client.set(client);
     }
 }

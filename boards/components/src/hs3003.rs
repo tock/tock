@@ -66,6 +66,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Hs3003Component<I> {
         let hs3003_i2c = static_buffer
             .0
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        hs3003_i2c.setup();
         let buffer = static_buffer.1.write([0; 5]);
         let hs3003 = static_buffer.2.write(Hs3003::new(hs3003_i2c, buffer));
 
