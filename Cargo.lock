@@ -679,7 +679,9 @@ dependencies = [
 name = "lpc55s69-evk"
 version = "0.2.4-dev"
 dependencies = [
+ "capsules-aes-gcm",
  "capsules-core",
+ "capsules-extra",
  "capsules-system",
  "components",
  "cortexm33",
