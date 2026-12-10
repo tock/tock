@@ -375,14 +375,13 @@ pub extern "C" fn start_trap() -> ! {
     // flag as an offset to the _trap_handler_active symbol. The chip crate
     // is responsible for defining this symbol, and ensuring it is large
     // enough to fit `max(mhartid) * MXLEN` bytes.
-    la   s0, _trap_handler_active // s0 = addr(_trap_handler_active)
+    la   s0, trap_handler_active  // s0 = addr(trap_handler_active)
     csrr t0, mhartid              // t0 = hartid
-    slli t0, t0, ({XLEN_LOG2}-3)  // t0 = t0 * sizeof(usize)
-    add  s0, s0, t0               // s0 = addr(_trap_handler_active[hartid])
+    add  s0, s0, t0               // s0 = addr(trap_handler_active[hartid])
 
     // Indicate that we are in a trap handler on this hart:
     li   t0, 1                    // t0 = 1
-    sw   t0, 0(s0)                // _trap_handler_active[hartid] = 1
+    sb   t0, 0(s0)                // trap_handler_active[hartid] = 1
 
     // Jump to board-specific trap handler code. Likely this was an
     // interrupt and we want to disable a particular interrupt, but each
@@ -391,7 +390,7 @@ pub extern "C" fn start_trap() -> ! {
 
     // Indicate that we are no longer going to be in a trap handler on this
     // hart:
-    sw   x0, 0(s0)                // _trap_handler_active[hartid] = 0
+    sb   x0, 0(s0)                // trap_handler_active[hartid] = 0
 
     // Restore the caller saved registers from the stack.
     lx    ra,  0*({XLEN}/8)(sp)   // riscv32: ra = *(stackptr +  (0*4)), riscv64: ra = *(stackptr +  (0*8))
@@ -426,7 +425,6 @@ pub extern "C" fn start_trap() -> ! {
         estack = sym _estack,
         sstack = sym _sstack,
         XLEN = const XLEN,
-        XLEN_LOG2 = const XLEN_LOG2,
     );
 }
 
@@ -434,6 +432,64 @@ pub extern "C" fn start_trap() -> ! {
 #[cfg(not(riscv_bare_metal))]
 pub extern "C" fn start_trap() -> ! {
     unimplemented!()
+}
+
+/// Define the `trap_handler_active` global used by the RISC-V trap handler to
+/// track whether any hart is currently executing in a trap handler.
+///
+/// The argument to this macro is one greater than the maximum hart ID used by
+/// the Tock running on the chip. This is equivalent to the number of harts the
+/// chip supports if the hardware numbers harts consecutively from zero. For
+/// most Tock uses this argument should just be 1.
+///
+/// The output of the macro essentially creates an `u8` array like this:
+///
+/// ```
+/// pub static mut trap_handler_active: [u8; num_harts] = [0; num_harts];
+/// ```
+///
+/// As documented on [`start_trap`], before a trap handler executes any Rust
+/// code it must indicate that a trap handler is currently active by writing a
+/// one to `trap_handler_active + mhartid`. This array then contains one
+/// `u8`-sized, zero-initialized entry per hart present on the chip.
+///
+/// The `riscv` crate cannot allocate this array itself, as it does not know how
+/// many harts a given chip has. Instead, chip crates must invoke this macro,
+/// passing the number of harts on the chip, to allocate and export the array
+/// under the `trap_handler_active` symbol.
+///
+/// # Safety
+///
+/// This symbol is exported under a well-known name so that this crate's trap
+/// handler can reference it directly from assembly. The chip crate must ensure
+/// that this macro is only invoked once per build, as there must only be a
+/// single definition of the `trap_handler_active` symbol. In practice this is
+/// ensured by only allowing one top-level chip crate to be included per board
+/// build.
+///
+/// Note: this requires a global/uniqueness guarantee. See
+/// <https://github.com/tock/tock/issues/5250>.
+///
+/// # Example
+///
+/// ```ignore
+/// // This chip has a single hart.
+/// riscv::create_trap_handler_active_global!(1);
+/// ```
+#[macro_export]
+macro_rules! create_trap_handler_active_global {
+    ($num_harts:expr) => {
+        /// Array used to track the "trap handler active" state per hart.
+        ///
+        /// See [`riscv::create_trap_handler_active_global!`] for more
+        /// information.
+        ///
+        /// SAFETY: Macro users must ensure this symbol is only created once.
+        #[used]
+        #[unsafe(export_name = "trap_handler_active")]
+        pub static mut TRAP_HANDLER_ACTIVE: ::core::cell::UnsafeCell<[u8; $num_harts]> =
+            ::core::cell::UnsafeCell::new([0; $num_harts]);
+    };
 }
 
 /// RISC-V semihosting needs three exact instructions in uncompressed form.
