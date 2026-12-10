@@ -22,6 +22,8 @@ Tock Policies
 - **[Nested Boards](NestedBoards.md)** - How Tock supports nesting board platforms.
 - **[Out of Tree Boards](OutOfTree.md)** - Best practices for maintaining boards not in Tock master.
 - **[Style](Style.md)** - Stylistic aspects of Tock code.
+- **[Unsafe Code](UnsafeCode.md)** - Requirements for `unsafe` code, including Safety comments.
+- **[Continuous Integration](CI.md)** - How Tock's CI is organized and how to run it locally.
 - **[External Dependencies](ExternalDependencies.md)** - Policy for including external dependencies.
 
 ### Management of Tock
