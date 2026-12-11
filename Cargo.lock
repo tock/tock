@@ -1038,6 +1038,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nrf52840dk-test-ble-peripheral"
+version = "0.2.4-dev"
+dependencies = [
+ "capsules-core",
+ "capsules-extra",
+ "capsules-system",
+ "components",
+ "cortexm4",
+ "kernel",
+ "nrf52840",
+ "nrf52840dk-test-base",
+ "nrf52_components",
+ "segger",
+ "tock_build_scripts",
+]
+
+[[package]]
 name = "nrf52840dk-test-dynamic-app-load"
 version = "0.2.4-dev"
 dependencies = [
