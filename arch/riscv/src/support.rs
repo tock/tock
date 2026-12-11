@@ -73,22 +73,35 @@ macro_rules! __linker_region_bounds {
         let start: *mut ::core::primitive::u8;
         let end: ::core::primitive::usize;
 
-        // This assembly loads the addresses of `$start_sym` and `$end_sym`
-        // without accessing memory, so it cannot fault; an unresolvable
-        // symbol is a link-time error. Linker relaxation may make the loads
-        // `gp`-relative, which is safe because `_start` initializes `gp`
-        // before any Rust code runs.
+        // This assembly loads the addresses of `$start_sym` and `$end_sym`;
+        // an unresolvable symbol is a link-time error. Linker relaxation may
+        // make the loads `gp`-relative, which is safe because `_start`
+        // initializes `gp` before any Rust code runs.
         //
-        // The kernel's `claim_linker_region` macros model this block as an
-        // allocation and document the requirements on it. `asm!` is
-        // deliberately not wrapped in `unsafe`, so that invoking this macro
-        // requires an `unsafe` context.
+        // The kernel's `claim_linker_region` macros model this block as
+        // returning a pointer to a linker-created allocation, and document
+        // the requirements on it. `asm!` is deliberately not wrapped in
+        // `unsafe`, so that invoking this macro requires an `unsafe` context.
+        //
+        // Options:
+        // - `pure`: the outputs are link-time constants, and in the kernel's
+        //   model every invocation returns a pointer to the same allocation,
+        //   so the compiler may merge or remove invocations.
+        // - `nomem`: `la` only computes addresses; it accesses no memory, so
+        //   it cannot fault.
+        // - `nostack`: uses no stack.
+        // - `preserves_flags`: `la` modifies no floating-point or vector
+        //   status registers.
+        // - not `readonly`: superseded by `nomem`.
+        // - not `noreturn`: control returns to the caller.
+        // - not `raw`: the template uses `{start}` and `{end}` operands.
+        // - not `may_unwind`: cannot unwind.
         ::core::arch::asm!(
             ::core::concat!("la {start}, ", $start_sym),
             ::core::concat!("la {end}, ", $end_sym),
             start = out(reg) start,
             end = out(reg) end,
-            options(nostack, preserves_flags),
+            options(pure, nomem, nostack, preserves_flags),
         );
 
         (start, end)
