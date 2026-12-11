@@ -416,63 +416,108 @@ fn linker_region_len(start: *mut u8, end: usize) -> Option<usize> {
     Some(len)
 }
 
-/// Create a mutable slice over a memory region delimited by linker symbols.
-///
-/// Takes the `(start, end)` pair returned by the architecture's
-/// `claim_linker_region!` macro, where `end` is the address one past the last
-/// byte of the region. Returns `None` if `start` is null, `end` precedes
-/// `start`, or the region is longer than `isize::MAX` bytes.
-///
-/// # Usage
-///
-/// ```ignore
-/// // SAFETY: <explain how the requirements of `claim_linker_region!` and
-/// // this function are upheld>
-/// let app_memory: &'static mut [MaybeUninit<u8>] = unsafe {
-///     kernel::utilities::helpers::slice_from_linker_region_mut(
-///         rv32i::support::claim_linker_region!("_sappmem", "_eappmem"),
-///     )
-/// }
-/// .expect("App memory region is invalid");
-/// ```
+/// Implementation of [`claim_linker_region_mut!`]; do not call directly.
 ///
 /// # Safety
 ///
-/// Callers must ensure that the remaining requirements of
-/// [`core::slice::from_raw_parts_mut`] hold for the rest of the program:
-///
-/// - `[start, end)` is valid for reads and writes and lies within a single
-///   allocation, and
-/// - the memory is not accessed other than through the returned slice.
-///
-/// A writable region from `claim_linker_region!`, invoked with that macro's
-/// requirements upheld, satisfies these requirements.
-pub unsafe fn slice_from_linker_region_mut(
+/// `(start, end)` must come from an architecture bounds macro invoked by
+/// [`claim_linker_region_mut!`], with that macro's requirements upheld.
+#[doc(hidden)]
+pub unsafe fn __slice_from_linker_region_mut(
     (start, end): (*mut u8, usize),
 ) -> Option<&'static mut [core::mem::MaybeUninit<u8>]> {
     let len = linker_region_len(start, end)?;
     // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
     // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
-    // validity requirements. The caller upholds the remaining requirements
-    // of `from_raw_parts_mut` for `'static`.
+    // validity requirements. In the model of `claim_linker_region!`, `start`
+    // carries provenance for a fresh allocation of exactly `[start, end)`,
+    // which the caller ensures is readable, writable, and used by nothing
+    // else for the rest of the program.
     Some(unsafe { core::slice::from_raw_parts_mut(start.cast(), len) })
 }
 
-/// Create a shared slice over a memory region delimited by linker symbols.
+/// Implementation of [`claim_linker_region!`]; do not call directly.
 ///
-/// This is the read-only counterpart of [`slice_from_linker_region_mut`],
-/// with the same arguments and return conditions. Rust assumes nothing writes
-/// this memory for the rest of the program. For example, flash that a driver
-/// writes at runtime needs to use [`slice_from_linker_region_mut`].
+/// # Safety
+///
+/// `(start, end)` must come from an architecture bounds macro invoked by
+/// [`claim_linker_region!`], with that macro's requirements upheld.
+#[doc(hidden)]
+pub unsafe fn __slice_from_linker_region(
+    (start, end): (*mut u8, usize),
+) -> Option<&'static [core::mem::MaybeUninit<u8>]> {
+    let len = linker_region_len(start, end)?;
+    // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
+    // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
+    // validity requirements. In the model of `claim_linker_region!`, `start`
+    // carries provenance for a fresh allocation of exactly `[start, end)`,
+    // which the caller ensures is readable and used by nothing else for the
+    // rest of the program, so it is not mutated.
+    Some(unsafe { core::slice::from_raw_parts(start.cast_const().cast(), len) })
+}
+
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __claim_linker_region {
+    ($start_sym:literal, $end_sym:literal, $($bounds:ident)::+ $(,)?) => {{
+        // `literal` also matches non-string literals; reject at compile time.
+        const _START_SYM: &str = $start_sym;
+        const _END_SYM: &str = $end_sym;
+
+        $crate::utilities::helpers::__slice_from_linker_region(
+            $($bounds)::+!($start_sym, $end_sym),
+        )
+    }};
+}
+
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __claim_linker_region_mut {
+    ($start_sym:literal, $end_sym:literal, $($bounds:ident)::+ $(,)?) => {{
+        // `literal` also matches non-string literals; reject at compile time.
+        const _START_SYM: &str = $start_sym;
+        const _END_SYM: &str = $end_sym;
+
+        $crate::utilities::helpers::__slice_from_linker_region_mut(
+            $($bounds)::+!($start_sym, $end_sym),
+        )
+    }};
+}
+
+/// Claim the memory region between two linker symbols as a shared slice.
+///
+/// Returns `Some(&'static [MaybeUninit<u8>])` over `[$start_sym, $end_sym)`,
+/// or `None` if the start address is null, `$end_sym` precedes `$start_sym`,
+/// or the region is longer than `isize::MAX` bytes. On targets without
+/// linker-script symbols (e.g. host builds), returns `None`.
+///
+/// The third argument is the path of the architecture's bounds macro, such
+/// as `rv32i::support::linker_region_bounds`.
+///
+/// Rust assumes nothing writes this memory for the rest of the program. For
+/// example, flash that a driver writes at runtime needs to use
+/// [`claim_linker_region_mut!`].
+///
+/// # Model
+///
+/// For the Rust abstract machine, we model the bounds macro's `asm!` block as
+/// opaque code which allocates the region `[$start_sym, $end_sym)` and
+/// returns a pointer with fresh provenance for exactly that region, as a
+/// foreign function returning newly allocated memory would. No memory is reserved at runtime. If this macro
+/// returns `None`, the model allocates nothing.
+///
+/// The returned memory may be uninitialized.
 ///
 /// # Usage
 ///
 /// ```ignore
-/// // SAFETY: <explain how the requirements of `claim_linker_region!` and
-/// // this function are upheld>
+/// // SAFETY: <explain how the requirements of `claim_linker_region!` are
+/// // upheld>
 /// let app_flash: &'static [MaybeUninit<u8>] = unsafe {
-///     kernel::utilities::helpers::slice_from_linker_region(
-///         rv32i::support::claim_linker_region!("_sapps", "_eapps"),
+///     kernel::utilities::helpers::claim_linker_region!(
+///         "_sapps",
+///         "_eapps",
+///         rv32i::support::linker_region_bounds,
 ///     )
 /// }
 /// .expect("App flash region is invalid");
@@ -480,25 +525,64 @@ pub unsafe fn slice_from_linker_region_mut(
 ///
 /// # Safety
 ///
-/// Callers must ensure that the remaining requirements of
-/// [`core::slice::from_raw_parts`] hold for the rest of the program:
+/// This macro must be invoked in an `unsafe` context. Callers must ensure that,
+/// for the rest of the program:
 ///
-/// - `[start, end)` is valid for reads and lies within a single allocation,
+/// - nothing else uses the region `[$start_sym, $end_sym)`, including other
+///   Rust allocations, other claimed regions, hardware, and other software,
 ///   and
-/// - the memory is not mutated.
+/// - the region is readable.
 ///
-/// A region from `claim_linker_region!`, invoked with that macro's
-/// requirements upheld, satisfies these requirements.
-pub unsafe fn slice_from_linker_region(
-    (start, end): (*mut u8, usize),
-) -> Option<&'static [core::mem::MaybeUninit<u8>]> {
-    let len = linker_region_len(start, end)?;
-    // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
-    // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
-    // validity requirements. The caller upholds the remaining requirements
-    // of `from_raw_parts` for `'static`.
-    Some(unsafe { core::slice::from_raw_parts(start.cast_const().cast(), len) })
-}
+/// # Bounds macros
+///
+/// Each architecture provides a bounds macro, which this macro and
+/// [`claim_linker_region_mut!`] invoke as `bounds!($start_sym, $end_sym)`.
+/// Its expansion must evaluate to `(start, end)`, where `start: *mut u8` is
+/// the address of `$start_sym` and `end: usize` is the address of `$end_sym`,
+/// and it must:
+///
+/// - on targets with linker-script symbols, load both addresses in one `asm!`
+///   block that does not access memory, with `start` as a pointer-typed
+///   output that never passes through an integer;
+/// - not mark that block `pure`, which would let the compiler merge or remove
+///   invocations that the model treats as distinct allocations;
+/// - not wrap that block in `unsafe`, so that invoking the bounds macro
+///   requires an `unsafe` context; and
+/// - on other targets, evaluate to `(null_mut(), 0)`.
+#[doc(inline)]
+pub use crate::__claim_linker_region as claim_linker_region;
+
+/// Claim the memory region between two linker symbols as a mutable slice.
+///
+/// This is the mutable counterpart of [`claim_linker_region!`], with the same
+/// arguments, return conditions, model, and bounds macros.
+///
+/// # Usage
+///
+/// ```ignore
+/// // SAFETY: <explain how the requirements of `claim_linker_region_mut!` are
+/// // upheld>
+/// let app_memory: &'static mut [MaybeUninit<u8>] = unsafe {
+///     kernel::utilities::helpers::claim_linker_region_mut!(
+///         "_sappmem",
+///         "_eappmem",
+///         rv32i::support::linker_region_bounds,
+///     )
+/// }
+/// .expect("App memory region is invalid");
+/// ```
+///
+/// # Safety
+///
+/// This macro must be invoked in an `unsafe` context. Callers must ensure that,
+/// for the rest of the program:
+///
+/// - nothing else uses the region `[$start_sym, $end_sym)`, including other
+///   Rust allocations, other claimed regions, hardware, and other software,
+///   and
+/// - the region is readable and writable.
+#[doc(inline)]
+pub use crate::__claim_linker_region_mut as claim_linker_region_mut;
 
 /// Reinterpret a `&mut usize` as a `&mut u32` (32-bit targets) or `&mut u64`
 /// (64-bit targets).
