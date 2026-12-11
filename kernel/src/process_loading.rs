@@ -12,7 +12,6 @@
 //! This module provides multiple process loader options depending on which
 //! features a particular board requires.
 
-use core::cell::Cell;
 use core::fmt;
 
 use crate::capabilities::ProcessManagementCapability;
@@ -25,6 +24,7 @@ use crate::process::{Process, ShortId};
 use crate::process_binary::{ProcessBinary, ProcessBinaryError};
 use crate::process_checker::AcceptedCredential;
 use crate::process_checker::{AppIdPolicy, ProcessCheckError, ProcessCheckerMachine};
+use crate::process_flash::ReadOnlyFlashToken;
 use crate::process_policies::ProcessFaultPolicy;
 use crate::process_policies::ProcessStandardStoragePermissionsPolicy;
 use crate::process_standard::ProcessStandard;
@@ -144,6 +144,12 @@ pub fn load_processes<C: Chip>(
     fault_policy: &'static dyn ProcessFaultPolicy,
     _capability_management: &dyn ProcessManagementCapability,
 ) -> Result<(), ProcessLoadError> {
+    // SAFETY: Nothing writes process flash through tokens loaded by this
+    // function: it creates processes, which never move their tokens to a
+    // writer.
+    // TODO(strict-prov): Boards still pass app flash to this function as a
+    // shared slice. Move them to tokens.
+    let app_flash = unsafe { ReadOnlyFlashToken::from_static_slice(app_flash) };
     load_processes_from_flash::<C, ProcessStandardDebugFull>(
         kernel,
         chip,
@@ -185,7 +191,7 @@ pub fn load_processes<C: Chip>(
 fn load_processes_from_flash<C: Chip, D: ProcessStandardDebug + 'static>(
     kernel: &'static Kernel,
     chip: &'static C,
-    app_flash: &'static [u8],
+    app_flash: ReadOnlyFlashToken,
     app_memory: *mut [u8],
     fault_policy: &'static dyn ProcessFaultPolicy,
 ) -> Result<(), ProcessLoadError> {
@@ -292,9 +298,12 @@ fn load_processes_from_flash<C: Chip, D: ProcessStandardDebug + 'static>(
 
 /// Find a process binary stored at the beginning of `flash` and create a
 /// `ProcessBinary` object if the process is viable to run on this kernel.
+///
+/// Returns the rest of `flash`, after this process binary, along with the
+/// result.
 fn discover_process_binary(
-    flash: &'static [u8],
-) -> Result<(&'static [u8], ProcessBinary), (&'static [u8], ProcessBinaryError)> {
+    flash: ReadOnlyFlashToken,
+) -> Result<(ReadOnlyFlashToken, ProcessBinary), (ReadOnlyFlashToken, ProcessBinaryError)> {
     if config::CONFIG.debug_load_processes {
         debug!(
             "Looking for process binary in flash={:#010X}-{:#010X}",
@@ -303,22 +312,20 @@ fn discover_process_binary(
         );
     }
 
-    // If this fails, not enough remaining flash to check for an app.
-    let test_header_slice = flash
-        .get(0..8)
-        .ok_or((flash, ProcessBinaryError::NotEnoughFlash))?;
-
     // Pass the first eight bytes to tbfheader to parse out the length of
     // the tbf header and app. We then use those values to see if we have
     // enough flash remaining to parse the remainder of the header.
     //
-    // Start by converting [u8] to [u8; 8].
-    let header = test_header_slice
-        .try_into()
-        .or(Err((flash, ProcessBinaryError::NotEnoughFlash)))?;
+    // If this fails, not enough remaining flash to check for an app.
+    let header =
+        flash.with_bytes(|bytes| bytes.get(0..8).and_then(|s| <[u8; 8]>::try_from(s).ok()));
+    let header = match header {
+        Some(header) => header,
+        None => return Err((flash, ProcessBinaryError::NotEnoughFlash)),
+    };
 
     let (version, header_length, app_length) =
-        match tock_tbf::parse::parse_tbf_header_lengths(header) {
+        match tock_tbf::parse::parse_tbf_header_lengths(&header) {
             Ok((v, hl, el)) => (v, hl, el),
             Err(tock_tbf::types::InitialTbfParseError::InvalidHeader(app_length)) => {
                 // If we could not parse the header, then we want to skip over
@@ -334,24 +341,19 @@ fn discover_process_binary(
             }
         };
 
-    // Now we can get a slice which only encompasses the length of flash
-    // described by this tbf header.  We will either parse this as an actual
-    // app, or skip over this region.
-    let app_flash = flash
-        .get(0..app_length as usize)
-        .ok_or((flash, ProcessBinaryError::NotEnoughFlash))?;
+    // Split off the region of flash described by this tbf header. We will
+    // either parse this as an actual app, or skip over this region. The rest
+    // is where we look for a new process, since Tock processes are allocated
+    // back-to-back in flash.
+    let (app_flash, remaining_flash) = match flash.split_at(app_length as usize) {
+        Ok(regions) => regions,
+        Err(flash) => return Err((flash, ProcessBinaryError::NotEnoughFlash)),
+    };
 
-    // Advance the flash slice for process discovery beyond this last entry.
-    // This will be the start of where we look for a new process since Tock
-    // processes are allocated back-to-back in flash.
-    let remaining_flash = flash
-        .get(app_flash.len()..)
-        .ok_or((flash, ProcessBinaryError::NotEnoughFlash))?;
-
-    let pb = ProcessBinary::create(app_flash, header_length as usize, version, true)
-        .map_err(|e| (remaining_flash, e))?;
-
-    Ok((remaining_flash, pb))
+    match ProcessBinary::create(app_flash, header_length as usize, version, true) {
+        Ok(pb) => Ok((remaining_flash, pb)),
+        Err(e) => Err((remaining_flash, e)),
+    }
 }
 
 /// Load a process stored as a TBF process binary with `app_memory` as the RAM
@@ -513,9 +515,14 @@ pub struct SequentialProcessLoaderMachine<'a, C: Chip + 'static, D: ProcessStand
     /// Array to store `ProcessBinary`s after checking credentials.
     proc_binaries: MapCell<&'static mut [Option<ProcessBinary>]>,
     /// Total available flash for process binaries on this board.
-    flash_bank: Cell<&'static [u8]>,
+    ///
+    /// TODO(strict-prov): [unused-flash] This token aliases `flash` and every
+    /// process binary's token. Dynamic process loading reads the whole bank,
+    /// and takes new process binaries from it, through this token. Instead,
+    /// the loader should own only the unused flash, in a pool.
+    flash_bank: ReadOnlyFlashToken,
     /// Flash memory region to load processes from.
-    flash: Cell<&'static [u8]>,
+    flash: MapCell<ReadOnlyFlashToken>,
     /// Memory available to assign to applications.
     app_memory: MapCell<*mut [u8]>,
     /// Mechanism for generating async callbacks.
@@ -546,13 +553,21 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
         proc_binaries: &'static mut [Option<ProcessBinary>],
         kernel: &'static Kernel,
         chip: &'static C,
-        flash: &'static [u8],
+        flash: ReadOnlyFlashToken,
         app_memory: &'static mut [u8],
         fault_policy: &'static dyn ProcessFaultPolicy,
         storage_policy: &'static dyn ProcessStandardStoragePermissionsPolicy<C, D>,
         policy: &'static dyn AppIdPolicy,
         _capability_management: &dyn ProcessManagementCapability,
     ) -> Self {
+        // SAFETY: Dynamic binary storage and the app flash driver both write
+        // this flash, by address. No borrow of a token starts a write, but
+        // nothing yet enforces that a write already in progress completes
+        // before the flash is borrowed. The same was true when these were
+        // `&'static [u8]`.
+        // TODO(strict-prov): [unused-flash] [appflash-take] Remove this alias,
+        // and have both writers hold the token for the range they write.
+        let flash_bank = unsafe { flash.alias() };
         Self {
             deferred_call: DeferredCall::new(),
             checker,
@@ -562,8 +577,8 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
             proc_binaries: MapCell::new(proc_binaries),
             kernel,
             chip,
-            flash_bank: Cell::new(flash),
-            flash: Cell::new(flash),
+            flash_bank,
+            flash: MapCell::new(flash),
             app_memory: MapCell::new(app_memory),
             policy: OptionalCell::new(policy),
             fault_policy,
@@ -640,16 +655,19 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
     /// Returns the process binary object or an error if a valid process
     /// binary could not be extracted.
     fn discover_process_binary(&self) -> Result<ProcessBinary, ProcessBinaryError> {
-        let flash = self.flash.get();
+        let flash = self
+            .flash
+            .take()
+            .ok_or(ProcessBinaryError::TbfHeaderNotFound)?;
 
         match discover_process_binary(flash) {
             Ok((remaining_flash, pb)) => {
-                self.flash.set(remaining_flash);
+                self.flash.put(remaining_flash);
                 Ok(pb)
             }
 
             Err((remaining_flash, err)) => {
-                self.flash.set(remaining_flash);
+                self.flash.put(remaining_flash);
                 Err(err)
             }
         }
@@ -863,12 +881,12 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
     /// Scan the entire flash to populate lists of existing binaries addresses.
     fn scan_flash_for_process_binaries(
         &self,
-        flash: &'static [u8],
+        flash: &[u8],
         process_binaries_start_addresses: &mut [usize],
         process_binaries_end_addresses: &mut [usize],
     ) -> Result<(), ()> {
         fn inner_function(
-            flash: &'static [u8],
+            flash: &[u8],
             process_binaries_start_addresses: &mut [usize],
             process_binaries_end_addresses: &mut [usize],
         ) -> Result<(), ProcessBinaryError> {
@@ -1115,11 +1133,14 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
         pb_start_address: &mut [usize],
         pb_end_address: &mut [usize],
     ) -> Result<usize, ProcessBinaryError> {
-        let total_flash = self.flash_bank.get();
+        let total_flash = &self.flash_bank;
         let total_flash_start = total_flash.as_ptr() as usize;
         let total_flash_end = total_flash_start + total_flash.len() - 1;
 
-        match self.scan_flash_for_process_binaries(total_flash, pb_start_address, pb_end_address) {
+        let scan = self.flash_bank.with_bytes(|flash| {
+            self.scan_flash_for_process_binaries(flash, pb_start_address, pb_end_address)
+        });
+        match scan {
             Ok(()) => {
                 if config::CONFIG.debug_load_processes {
                     debug!("Successfully scanned flash");
@@ -1142,7 +1163,7 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
     /// Function to check if the object with address `offset` of size `length` lies
     /// within flash bounds.
     pub fn check_if_within_flash_bounds(&self, offset: usize, length: usize) -> bool {
-        let flash = self.flash_bank.get();
+        let flash = &self.flash_bank;
         let flash_end = flash.as_ptr() as usize + flash.len() - 1;
 
         (flash_end - offset) >= length
@@ -1184,7 +1205,11 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
 
     /// Function to check if the app binary at address `app_address` is valid.
     fn check_new_binary_validity(&self, app_address: usize) -> bool {
-        let flash = self.flash_bank.get();
+        self.flash_bank
+            .with_bytes(|flash| Self::check_binary_validity(flash, app_address))
+    }
+
+    fn check_binary_validity(flash: &[u8], app_address: usize) -> bool {
         // Pass the first eight bytes of the tbfheader to parse out the
         // length of the tbf header and app. We then use those values to see
         // if we have enough flash remaining to parse the remainder of the
@@ -1213,14 +1238,20 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
         app_address: usize,
         app_size: usize,
     ) -> Result<(), ProcessLoadError> {
-        let flash = self.flash_bank.get();
-        let process_address = app_address - flash.as_ptr() as usize;
-        let process_flash = flash.get(process_address..process_address + app_size);
+        let process_address = app_address - self.flash_bank.as_ptr() as usize;
+        // SAFETY: As for `flash_bank`, in `new`.
+        // TODO(strict-prov): [unused-flash] The new process binary's token
+        // should come from the pool of unused flash.
+        let process_flash = unsafe { self.flash_bank.alias() }
+            .split_at(process_address)
+            .ok()
+            .and_then(|(_, rest)| rest.split_at(app_size).ok())
+            .map(|(flash, _)| flash);
         let result = self.check_new_binary_validity(process_address);
         match result {
             true => {
                 if let Some(flash) = process_flash {
-                    self.flash.set(flash);
+                    self.flash.replace(flash);
                 } else {
                     return Err(ProcessLoadError::BinaryError(
                         ProcessBinaryError::TbfHeaderNotFound,
@@ -1248,7 +1279,11 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
         &self,
         app_handle: usize,
     ) -> Result<u32, ProcessBinaryError> {
-        let flash = self.flash_bank.get();
+        self.flash_bank
+            .with_bytes(|flash| Self::binary_size(flash, app_handle))
+    }
+
+    fn binary_size(flash: &[u8], app_handle: usize) -> Result<u32, ProcessBinaryError> {
         let application_binary_address = app_handle - flash.as_ptr().addr();
 
         // Might want to verify if the app is valid with check_new_binary_validity() either here, or before returning the size

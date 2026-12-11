@@ -12,6 +12,7 @@ use core::fmt;
 use crate::config;
 use crate::debug;
 use crate::process_checker::AcceptedCredential;
+use crate::process_flash::ReadOnlyFlashToken;
 use crate::utilities::cells::OptionalCell;
 
 /// Errors resulting from trying to load a process binary structure from flash.
@@ -116,7 +117,7 @@ impl fmt::Debug for ProcessBinaryError {
 pub struct ProcessBinary {
     /// Process flash segment. This is the entire region of nonvolatile flash
     /// that the process occupies.
-    pub flash: &'static [u8],
+    pub flash: ReadOnlyFlashToken,
 
     /// The footers of the process binary (may be zero-sized), which are metadata
     /// about the process not covered by integrity. Used, among other things, to
@@ -134,11 +135,20 @@ pub struct ProcessBinary {
 
 impl ProcessBinary {
     pub(crate) fn create(
-        app_flash: &'static [u8],
+        app_flash_region: ReadOnlyFlashToken,
         header_length: usize,
         tbf_version: u16,
         require_kernel_version: bool,
     ) -> Result<Self, ProcessBinaryError> {
+        // SAFETY: Only the TBF header and the footers stay borrowed after this
+        // function returns. This is not fully upheld for them: uninstalling an
+        // app writes a padding header over its TBF header, and the app flash
+        // driver can write its footers, both by address. The same was true
+        // when `flash` was a `&'static [u8]`.
+        // TODO(strict-prov): [tbf-offsets] Store offsets, and borrow the header
+        // and footers through the token.
+        let app_flash = unsafe { app_flash_region.as_static_slice() };
+
         // Get a slice for just the app header.
         let header_flash = app_flash
             .get(0..header_length)
@@ -244,7 +254,7 @@ impl ProcessBinary {
         Ok(Self {
             header: tbf_header,
             footers: footer_region,
-            flash: app_flash,
+            flash: app_flash_region,
             credential: OptionalCell::empty(),
         })
     }
@@ -254,6 +264,13 @@ impl ProcessBinary {
     }
 
     pub(crate) fn get_integrity_region_slice(&self) -> &'static [u8] {
-        &self.flash[0..self.header.get_binary_end() as usize]
+        // SAFETY: The credential checker borrows this slice until its check
+        // completes, which may be asynchronous. Nothing yet enforces that
+        // dynamic binary storage, which writes by address, does not write this
+        // process binary in the meantime.
+        // TODO(strict-prov): [cred-check-token] Move a token for this range
+        // through the credential checker instead.
+        let flash = unsafe { self.flash.as_static_slice() };
+        &flash[0..self.header.get_binary_end() as usize]
     }
 }

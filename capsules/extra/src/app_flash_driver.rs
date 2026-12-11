@@ -102,6 +102,9 @@ impl<'a> AppFlash<'a> {
                 let flash_length = kernel_data
                     .get_readonly_processbuffer(ro_allow::BUFFER)
                     .map_or(0, |buffer| buffer.len());
+                // TODO(strict-prov): [appflash-take] [flash-hil] Take the
+                // process's programmable flash token for the write, rather than
+                // checking an address range.
                 let (app_flash_start, app_flash_end) = processid.get_editable_flash_range();
                 if flash_address < app_flash_start
                     || flash_address >= app_flash_end
