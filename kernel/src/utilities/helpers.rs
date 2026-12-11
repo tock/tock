@@ -432,7 +432,7 @@ pub unsafe fn __slice_from_linker_region_mut(
     // validity requirements. In the model of `claim_linker_region!`, `start`
     // carries provenance for an allocation of exactly `[start, end)` created
     // by the linker, which the caller ensures is readable, writable, and
-    // used by nothing else for the rest of the program.
+    // accessed by nothing else for the rest of the program.
     Some(unsafe { core::slice::from_raw_parts_mut(start.cast(), len) })
 }
 
@@ -445,14 +445,16 @@ pub unsafe fn __slice_from_linker_region_mut(
 #[doc(hidden)]
 pub unsafe fn __slice_from_linker_region(
     (start, end): (*mut u8, usize),
-) -> Option<&'static [core::mem::MaybeUninit<u8>]> {
+) -> Option<&'static [core::cell::UnsafeCell<core::mem::MaybeUninit<u8>>]> {
     let len = linker_region_len(start, end)?;
     // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
-    // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
-    // validity requirements. In the model of `claim_linker_region!`, `start`
-    // carries provenance for an allocation of exactly `[start, end)` created
-    // by the linker, which the caller ensures is readable and used by
-    // nothing else for the rest of the program, so it is not mutated.
+    // is at most `isize::MAX`, and `UnsafeCell<MaybeUninit<u8>>` has
+    // alignment 1 and no validity requirements. In the model of
+    // `claim_linker_region!`, `start` carries provenance for an allocation of
+    // exactly `[start, end)` created by the linker, which the caller ensures
+    // is readable for the rest of the program, and accessed by nothing else
+    // except through pointers derived from these cells. `from_raw_parts`
+    // permits mutation inside an `UnsafeCell`.
     Some(unsafe { core::slice::from_raw_parts(start.cast_const().cast(), len) })
 }
 
@@ -484,19 +486,20 @@ macro_rules! __claim_linker_region_mut {
     }};
 }
 
-/// Claim the memory region between two linker symbols as a shared slice.
+/// Claim the memory region between two linker symbols as a slice of cells.
 ///
-/// Returns `Some(&'static [MaybeUninit<u8>])` over `[$start_sym, $end_sym)`,
-/// or `None` if the start address is null, `$end_sym` precedes `$start_sym`,
-/// or the region is longer than `isize::MAX` bytes. On targets without
-/// linker-script symbols (e.g. host builds), returns `None`.
+/// Returns `Some(&'static [UnsafeCell<MaybeUninit<u8>>])` over
+/// `[$start_sym, $end_sym)`, or `None` if the start address is null,
+/// `$end_sym` precedes `$start_sym`, or the region is longer than
+/// `isize::MAX` bytes. On targets without linker-script symbols (e.g. host
+/// builds), returns `None`.
 ///
 /// The third argument is the path of the architecture's bounds macro, such
 /// as `rv32i::support::linker_region_bounds`.
 ///
-/// Rust assumes nothing writes this memory for the rest of the program. For
-/// example, flash that a driver writes at runtime needs to use
-/// [`claim_linker_region_mut!`].
+/// Use this macro for memory that may be written from outside Rust, such as
+/// flash written by a flash controller. Use [`claim_linker_region_mut!`] for
+/// memory that is accessed only through Rust references, such as RAM.
 ///
 /// # Model
 ///
@@ -505,7 +508,10 @@ macro_rules! __claim_linker_region_mut {
 /// outside Rust. We model the bounds macro's `asm!` block as opaque code
 /// which returns a pointer to that allocation, as a foreign function
 /// returning a pointer to a foreign `static` would. This macro then borrows
-/// the allocation through that pointer for the rest of the program.
+/// the allocation through that pointer, as cells, for the rest of the
+/// program, like a foreign `static` with interior mutability. We model
+/// accesses from outside Rust, such as by a flash controller, as opaque code
+/// given a pointer derived from those cells.
 ///
 /// Bytes written before the program started, such as data placed by the
 /// linker or applications written to flash, are initialized; other bytes are
@@ -519,7 +525,7 @@ macro_rules! __claim_linker_region_mut {
 /// ```ignore
 /// // SAFETY: <explain how the requirements of `claim_linker_region!` are
 /// // upheld>
-/// let app_flash: &'static [MaybeUninit<u8>] = unsafe {
+/// let app_flash: &'static [UnsafeCell<MaybeUninit<u8>>] = unsafe {
 ///     kernel::utilities::helpers::claim_linker_region!(
 ///         "_sapps",
 ///         "_eapps",
@@ -534,9 +540,9 @@ macro_rules! __claim_linker_region_mut {
 /// This macro must be invoked in an `unsafe` context. Callers must ensure that,
 /// for the rest of the program:
 ///
-/// - nothing else uses the region `[$start_sym, $end_sym)`, including other
-///   Rust allocations, other claimed regions, hardware, and other software,
-///   and
+/// - nothing else accesses the region `[$start_sym, $end_sym)`, including
+///   other Rust allocations, other claimed regions, hardware, and other
+///   software, except through pointers derived from the returned cells, and
 /// - the region is readable.
 ///
 /// # Bounds macros
@@ -563,7 +569,10 @@ pub use crate::__claim_linker_region as claim_linker_region;
 /// Claim the memory region between two linker symbols as a mutable slice.
 ///
 /// This is the mutable counterpart of [`claim_linker_region!`], with the same
-/// arguments, return conditions, model, and bounds macros.
+/// arguments, return conditions, and bounds macros. It has the same model,
+/// except that it borrows the allocation exclusively, as
+/// `&'static mut [MaybeUninit<u8>]`, rather than as cells. Use it for memory
+/// that is accessed only through Rust references, such as RAM.
 ///
 /// # Usage
 ///
@@ -585,9 +594,9 @@ pub use crate::__claim_linker_region as claim_linker_region;
 /// This macro must be invoked in an `unsafe` context. Callers must ensure that,
 /// for the rest of the program:
 ///
-/// - nothing else uses the region `[$start_sym, $end_sym)`, including other
-///   Rust allocations, other claimed regions, hardware, and other software,
-///   and
+/// - nothing else accesses the region `[$start_sym, $end_sym)`, including
+///   other Rust allocations, other claimed regions, hardware, and other
+///   software, and
 /// - the region is readable and writable.
 #[doc(inline)]
 pub use crate::__claim_linker_region_mut as claim_linker_region_mut;
