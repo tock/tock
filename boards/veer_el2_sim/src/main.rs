@@ -293,8 +293,8 @@ unsafe fn start() -> (&'static kernel::Kernel, VeeR, &'static VeeRChip) {
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let main_loop_cap = create_capability!(capabilities::MainLoopCapability);
     let (board_kernel, veer, chip) = start();
-    board_kernel.kernel_loop(&veer, chip, None::<&kernel::ipc::IPC<0>>, &main_loop_cap);
+    board_kernel.kernel_loop(&veer, chip, None::<&kernel::ipc::IPC<0>>, &main_loop_cap)
 }

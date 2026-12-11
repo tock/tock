@@ -263,7 +263,7 @@ unsafe fn get_peripherals() -> (
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     ChipHw::init();
 
     // Initialize deferred calls very early.
@@ -493,5 +493,5 @@ pub unsafe fn main() {
         chip,
         Some(&raspberry_pi_pico.ipc),
         &main_loop_capability,
-    );
+    )
 }

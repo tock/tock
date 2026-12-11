@@ -83,7 +83,7 @@ impl KernelResources<ChipHw> for Platform {
 
 /// Main function called after RAM initialized.
 #[no_mangle]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let (board_kernel, base_platform, chip, nrf52840_peripherals, _mux_uart, mux_alarm) =
         nrf52840dk_test_base_lib::start();
 
@@ -201,5 +201,5 @@ pub unsafe fn main() {
         chip,
         None::<&kernel::ipc::IPC<0>>,
         &main_loop_capability,
-    );
+    )
 }

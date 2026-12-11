@@ -54,7 +54,7 @@ impl kernel::process::ProcessLoadingAsyncClient for Platform {
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let (board_kernel, base_platform, chip, _default_peripherals, mux_uart, mux_alarm) =
         nrf52840dk_test_base_lib::start();
 
@@ -189,5 +189,5 @@ pub unsafe fn main() {
         chip,
         None::<&kernel::ipc::IPC<0>>,
         &main_loop_capability,
-    );
+    )
 }

@@ -402,11 +402,11 @@ unsafe fn start() -> (&'static kernel::Kernel, Teensy40, &'static ChipHw) {
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let main_loop_capability = create_capability!(capabilities::MainLoopCapability);
 
     let (board_kernel, platform, chip) = start();
-    board_kernel.kernel_loop(&platform, chip, Some(&platform.ipc), &main_loop_capability);
+    board_kernel.kernel_loop(&platform, chip, Some(&platform.ipc), &main_loop_capability)
 }
 
 kernel::stack_size! {0x2000}

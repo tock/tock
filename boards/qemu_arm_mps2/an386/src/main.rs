@@ -30,7 +30,7 @@ static PANIC_RESOURCES: SingleThreadValue<
 
 /// Main function called after RAM initialized.
 #[no_mangle]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     // SAFETY: `main` is only ever invoked once, by the reset handler, before
     // anything else touches the chip's peripherals or kernel state -- see
     // `mps2_base::start()`'s safety doc. `CortexM4` is this board's actual CPU
@@ -54,5 +54,5 @@ pub unsafe fn main() {
         mps2_base::Platform,
         mps2_base::ChipHw<qemu_arm_mps2_an386::CortexM4>,
         { mps2_base::NUM_PROCS as u8 },
-    >(platform, chip, None, &main_loop_capability);
+    >(platform, chip, None, &main_loop_capability)
 }

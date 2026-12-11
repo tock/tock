@@ -111,7 +111,7 @@ impl KernelResources<ChipHw> for Platform {
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let main_loop_capability = create_capability!(capabilities::MainLoopCapability);
 
     // Create the base board:
@@ -316,5 +316,5 @@ pub unsafe fn main() {
         chip,
         Some(&platform.base.ipc),
         &main_loop_capability,
-    );
+    )
 }

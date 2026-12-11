@@ -128,7 +128,7 @@ fn init_clocks(peripherals: &PsoC62xaDefaultPeripherals) {
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     ChipHw::init();
 
     // Initialize deferred calls very early.
@@ -385,5 +385,5 @@ pub unsafe fn main() {
         chip,
         None::<kernel::ipc::IPC<{ NUM_PROCS as u8 }>>.as_ref(),
         &main_loop_capability,
-    );
+    )
 }

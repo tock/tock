@@ -25,7 +25,7 @@ use nrf52840::interrupt_service::Nrf52840DefaultPeripherals;
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let (board_kernel, platform, chip, _default_peripherals, _mux_uart, _mux_alarm) =
         nrf52840dk_test_base_lib::start();
 
@@ -114,5 +114,5 @@ pub unsafe fn main() {
         chip,
         None::<&kernel::ipc::IPC<0>>,
         &main_loop_capability,
-    );
+    )
 }

@@ -498,5 +498,5 @@ unsafe fn main() -> ! {
         chip,
         None::<kernel::ipc::IPC<{ NUM_PROCS as u8 }>>.as_ref(),
         &main_loop_capability,
-    );
+    )
 }

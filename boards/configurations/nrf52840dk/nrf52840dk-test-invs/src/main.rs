@@ -107,7 +107,7 @@ impl KernelResources<ChipHw> for Platform {
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let (board_kernel, base_platform, chip, nrf52840_peripherals, _mux_uart, mux_alarm) =
         nrf52840dk_test_base_lib::start();
     let base_peripherals = &nrf52840_peripherals.nrf52;
@@ -254,5 +254,5 @@ pub unsafe fn main() {
         chip,
         None::<&kernel::ipc::IPC<0>>,
         &main_loop_capability,
-    );
+    )
 }

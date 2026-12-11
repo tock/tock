@@ -466,11 +466,16 @@ unsafe fn setup() -> (
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     ChipHw::init();
 
     #[cfg(test)]
-    test_main();
+    {
+        test_main();
+        // `test_runner()` never returns, but the generated `test_main()` has
+        // a `()` return type. Loop so `main()` still diverges in test builds.
+        loop {}
+    }
 
     #[cfg(not(test))]
     {
@@ -483,7 +488,7 @@ pub unsafe fn main() {
             chip,
             None::<&kernel::ipc::IPC<{ NUM_PROCS as u8 }>>,
             &main_loop_cap,
-        );
+        )
     }
 }
 
