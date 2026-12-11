@@ -79,6 +79,7 @@ type TemperatureRp2040Sensor = components::temperature_rp2040::TemperatureRp2040
 type TemperatureDriver = components::temperature::TemperatureComponentType<TemperatureRp2040Sensor>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>;
 
 /// Supported drivers by the platform
 pub struct PicoExplorerBase {
@@ -110,7 +111,7 @@ pub struct PicoExplorerBase {
     screen: &'static capsules_extra::screen::screen::Screen<'static>,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm0p::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for PicoExplorerBase {
@@ -139,7 +140,7 @@ impl KernelResources<Rp2040<'static, Rp2040DefaultPeripherals<'static>>> for Pic
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm0p::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -688,7 +689,7 @@ pub unsafe fn start() -> (
         button,
         screen,
         scheduler,
-        systick: cortexm0p::systick::SysTick::new_with_calibration(125_000_000),
+        systick: cortexm0p::systick::SysTick::new_fixed_frequency(),
     };
 
     let platform_type = match peripherals.sysinfo.get_platform() {

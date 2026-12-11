@@ -123,6 +123,7 @@ type Ieee802154MacDevice =
     components::ieee802154::Ieee802154ComponentMacDeviceType<Rf233, sam4l::aes::Aes<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick;
 
 kernel::define_capability_type!(ProcessConsoleCap:
     kernel::capabilities::ProcessManagementCapability,
@@ -176,7 +177,7 @@ struct Imix {
     nonvolatile_storage:
         &'static capsules_extra::nonvolatile_storage_driver::NonvolatileStorage<'static>,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Imix {
@@ -216,7 +217,7 @@ impl KernelResources<sam4l::chip::Sam4l<Sam4lDefaultPeripherals>> for Imix {
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -845,7 +846,7 @@ unsafe fn start() -> (
         nrf51822: nrf_serialization,
         nonvolatile_storage,
         scheduler,
-        systick: cortexm4::systick::SysTick::new(),
+        systick: SchedulerTimerInUse::new(),
     };
 
     // Need to initialize the UART for the nRF51 serialization.

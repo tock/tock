@@ -44,6 +44,7 @@ const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
     capsules_system::process_policies::PanicFaultPolicy {};
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>;
 
 /// Teensy 4 platform
 struct Teensy40 {
@@ -63,7 +64,7 @@ struct Teensy40 {
     >,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm7::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Teensy40 {
@@ -88,7 +89,7 @@ impl KernelResources<imxrt1060::chip::Imxrt10xx<imxrt1060::chip::Imxrt10xxDefaul
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm7::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -350,7 +351,7 @@ unsafe fn start() -> (&'static kernel::Kernel, Teensy40, &'static ChipHw) {
         alarm,
 
         scheduler,
-        systick: cortexm7::systick::SysTick::new_with_calibration(792_000_000),
+        systick: cortexm7::systick::SysTick::new_fixed_frequency(),
     };
 
     //

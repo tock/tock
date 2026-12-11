@@ -40,6 +40,7 @@ const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
 kernel::stack_size! {0x1000}
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -63,7 +64,7 @@ struct MspExp432P401R {
     adc: &'static capsules_core::adc::AdcDedicated<'static, msp432::adc::Adc<'static>>,
     wdt: &'static msp432::wdt::Wdt,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl KernelResources<msp432::chip::Msp432<'static, msp432::chip::Msp432DefaultPeripherals<'static>>>
@@ -73,7 +74,7 @@ impl KernelResources<msp432::chip::Msp432<'static, msp432::chip::Msp432DefaultPe
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = msp432::wdt::Wdt;
     type ContextSwitchCallback = ();
 
@@ -458,7 +459,7 @@ unsafe fn start() -> (
         ),
         adc,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(48_000_000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
         wdt: &peripherals.wdt,
     };
 

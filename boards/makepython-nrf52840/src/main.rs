@@ -123,6 +123,7 @@ type Ieee802154Driver = components::ieee802154::Ieee802154ComponentType<
 type RngDriver = components::rng::RngComponentType<nrf52840::trng::Trng<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
 
 //------------------------------------------------------------------------------
 // SYSCALL DRIVER TYPE DEFINITIONS
@@ -164,7 +165,7 @@ pub struct Platform {
     screen: &'static ScreenDriver,
     udp_driver: &'static UdpDriver,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -197,7 +198,7 @@ impl KernelResources<nrf52::chip::NRF52<'static, Nrf52840DefaultPeripherals<'sta
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -830,7 +831,7 @@ pub unsafe fn start() -> (
             &memory_allocation_capability,
         ),
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     // Configure the USB stack to enable a serial port over CDC-ACM.

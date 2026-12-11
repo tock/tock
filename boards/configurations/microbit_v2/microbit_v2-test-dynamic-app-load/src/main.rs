@@ -94,6 +94,7 @@ type DynamicBinaryStorage<'a> = kernel::dynamic_binary_storage::SequentialDynami
     NonVolatilePages,
 >;
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
 
 /// Supported drivers by the platform
 pub struct MicroBit {
@@ -160,7 +161,7 @@ pub struct MicroBit {
     >,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for MicroBit {
@@ -200,7 +201,7 @@ impl KernelResources<nrf52833::chip::NRF52<'static, Nrf52833DefaultPeripherals<'
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -941,7 +942,7 @@ unsafe fn start() -> (
         dynamic_app_loader,
 
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
     };
 
     debug!("Initialization complete. Entering main loop.");

@@ -66,6 +66,7 @@ static ALARM: SingleThreadValue<&'static MuxAlarm<'static, apollo3::stimer::STim
 kernel::stack_size! {0x1000}
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -102,7 +103,7 @@ struct RedboardArtemisAtp {
         VirtualMuxAlarm<'static, apollo3::stimer::STimer<'static>>,
     >,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -129,7 +130,7 @@ impl KernelResources<apollo3::chip::Apollo3<Apollo3DefaultPeripherals>> for Redb
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -404,7 +405,7 @@ unsafe fn setup() -> (
     let scheduler = components::sched::round_robin::RoundRobinComponent::new(processes)
         .finalize(components::round_robin_component_static!(NUM_PROCS));
 
-    let systick = cortexm4::systick::SysTick::new_with_calibration(48_000_000);
+    let systick = cortexm4::systick::SysTick::new_fixed_frequency();
 
     let artemis_atp = static_init!(
         RedboardArtemisAtp,

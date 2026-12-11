@@ -58,6 +58,9 @@ type TemperatureDriver = components::temperature::TemperatureComponentType<Tempe
 type RngDriver = components::rng::RngComponentType<stm32f429zi::trng::Trng<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<
+    cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
+>;
 
 /// Nucleo F429ZI HSE frequency in MHz
 pub const NUCLEO_F429ZI_HSE_FREQUENCY_MHZ: usize = 8;
@@ -84,7 +87,7 @@ struct NucleoF429ZI {
     rng: &'static RngDriver,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
     can: &'static capsules_extra::can::CanCapsule<'static, stm32f429zi::can::Can<'static>>,
     date_time: &'static capsules_extra::date_time::DateTimeCapsule<
         'static,
@@ -128,7 +131,7 @@ impl
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -713,9 +716,7 @@ unsafe fn start() -> (
         rng,
 
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(
-            (HSI_FREQUENCY_MHZ * 1_000_000) as u32,
-        ),
+        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
         can,
         date_time,
     };
