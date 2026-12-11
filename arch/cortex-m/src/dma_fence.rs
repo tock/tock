@@ -34,10 +34,30 @@ impl CortexMDmaFence {
     }
 }
 
+// SAFETY: To the best of our understanding this implementation correctly
+// implements the required properties of the [`DmaFence`] interface on Cortex-M
+// MCUs.
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 unsafe impl DmaFence for CortexMDmaFence {
     fn release<T>(self, slice_ptr: *mut [T]) {
         let slice_start_ptr: *mut T = slice_ptr.cast();
+        // SAFETY: This complies with the asm safety requirements:
+        // - INPUTS: The register mapped to `dma_buffer_ptr_reg` holds the
+        //   buffer's start pointer. The asm never dereferences it; it is passed
+        //   so the compiler must treat the buffer as accessible to this block.
+        // - OUTPUTS: This does not write any registers.
+        // - Options set:
+        // - Options not set:
+        //   - nomem: Must not be set because the fence instruction with the
+        //     input reg prevents re-ordering of buffer accesses across the
+        //     call.
+        //   - nostack: This does not use the stack anyway.
+        //   - preserves_flags: This does not change flags anyway.
+        //   - pure: Barrier instructions have side-effects.
+        //   - readonly: Must not be set because of the memory fence.
+        //   - noreturn: we do fall-through
+        //   - att_syntax: not on arm
+        //   - raw: not required
         unsafe {
             core::arch::asm!(
                 "
@@ -56,6 +76,23 @@ unsafe impl DmaFence for CortexMDmaFence {
 
     fn acquire<T>(self, slice_ptr: *mut [T]) {
         let slice_start_ptr: *mut T = slice_ptr.cast();
+        // SAFETY: This complies with the asm safety requirements:
+        // - INPUTS: The register mapped to `dma_buffer_ptr_reg` holds the
+        //   buffer's start pointer. The asm never dereferences it; it is passed
+        //   so the compiler must treat the buffer as accessible to this block.
+        // - OUTPUTS: This does not write any registers.
+        // - Options set:
+        // - Options not set:
+        //   - nomem: Must not be set because the fence instruction with the
+        //     input reg prevents re-ordering of buffer accesses across the
+        //     call.
+        //   - nostack: This does not use the stack anyway.
+        //   - preserves_flags: This does not change flags anyway.
+        //   - pure: Barrier instructions have side-effects.
+        //   - readonly: Must not be set because of the memory fence.
+        //   - noreturn: we do fall-through
+        //   - att_syntax: not on arm
+        //   - raw: not required
         unsafe {
             core::arch::asm!(
                 "
@@ -73,6 +110,7 @@ unsafe impl DmaFence for CortexMDmaFence {
     }
 }
 
+// SAFETY: Unused mock implementation.
 #[cfg(not(all(target_arch = "arm", target_os = "none")))]
 unsafe impl DmaFence for CortexMDmaFence {
     fn release<T>(self, _buf: *mut [T]) {

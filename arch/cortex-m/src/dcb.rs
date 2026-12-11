@@ -94,6 +94,10 @@ register_bitfields![u32,
     ],
 ];
 
+/// SAFETY: The address `0xE000EDF0` is non-null and aligned to the register
+/// size (`u32`). The `DcbRegisters` register map matches the DCB hardware
+/// register map per the ARM architecture documentation. The registers remain
+/// valid for the lifetime of the kernel.
 const DCB: StaticRef<DcbRegisters> = unsafe { StaticRef::new(0xE000EDF0 as *const DcbRegisters) };
 
 /// Enable the Debug and Trace unit `DWT`.
