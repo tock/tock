@@ -430,9 +430,9 @@ pub unsafe fn __slice_from_linker_region_mut(
     // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
     // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
     // validity requirements. In the model of `claim_linker_region!`, `start`
-    // carries provenance for a fresh allocation of exactly `[start, end)`,
-    // which the caller ensures is readable, writable, and used by nothing
-    // else for the rest of the program.
+    // carries provenance for an allocation of exactly `[start, end)` created
+    // by the linker, which the caller ensures is readable, writable, and
+    // used by nothing else for the rest of the program.
     Some(unsafe { core::slice::from_raw_parts_mut(start.cast(), len) })
 }
 
@@ -450,9 +450,9 @@ pub unsafe fn __slice_from_linker_region(
     // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
     // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
     // validity requirements. In the model of `claim_linker_region!`, `start`
-    // carries provenance for a fresh allocation of exactly `[start, end)`,
-    // which the caller ensures is readable and used by nothing else for the
-    // rest of the program, so it is not mutated.
+    // carries provenance for an allocation of exactly `[start, end)` created
+    // by the linker, which the caller ensures is readable and used by
+    // nothing else for the rest of the program, so it is not mutated.
     Some(unsafe { core::slice::from_raw_parts(start.cast_const().cast(), len) })
 }
 
@@ -500,13 +500,19 @@ macro_rules! __claim_linker_region_mut {
 ///
 /// # Model
 ///
-/// For the Rust abstract machine, we model the bounds macro's `asm!` block as
-/// opaque code which allocates the region `[$start_sym, $end_sym)` and
-/// returns a pointer with fresh provenance for exactly that region, as a
-/// foreign function returning newly allocated memory would. No memory is reserved at runtime. If this macro
-/// returns `None`, the model allocates nothing.
+/// For the Rust abstract machine, we model `[$start_sym, $end_sym)` as an
+/// allocation that exists for the whole program, like a `static` defined
+/// outside Rust. We model the bounds macro's `asm!` block as opaque code
+/// which returns a pointer to that allocation, as a foreign function
+/// returning a pointer to a foreign `static` would. This macro then borrows
+/// the allocation through that pointer for the rest of the program.
 ///
-/// The returned memory may be uninitialized.
+/// Bytes written before the program started, such as data placed by the
+/// linker or applications written to flash, are initialized; other bytes are
+/// uninitialized. This macro makes no claim about which bytes are which, so
+/// it returns `MaybeUninit<u8>`. Callers can use context, such as the linker
+/// script or a TBF header's length, to `assume_init` the parts of the slice
+/// they know to be initialized.
 ///
 /// # Usage
 ///
@@ -542,13 +548,15 @@ macro_rules! __claim_linker_region_mut {
 /// and it must:
 ///
 /// - on targets with linker-script symbols, load both addresses in one `asm!`
-///   block that does not access memory, with `start` as a pointer-typed
-///   output that never passes through an integer;
-/// - not mark that block `pure`, which would let the compiler merge or remove
-///   invocations that the model treats as distinct allocations;
+///   block that accesses no memory outside itself, with `start` as a
+///   pointer-typed output that never passes through an integer;
 /// - not wrap that block in `unsafe`, so that invoking the bounds macro
 ///   requires an `unsafe` context; and
 /// - on other targets, evaluate to `(null_mut(), 0)`.
+///
+/// Such a block may be `pure` and `nomem`: in the model above, every
+/// invocation returns a pointer to the same allocation, and the block
+/// accesses no memory outside itself.
 #[doc(inline)]
 pub use crate::__claim_linker_region as claim_linker_region;
 

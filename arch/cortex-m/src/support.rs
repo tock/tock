@@ -201,10 +201,24 @@ macro_rules! __linker_region_bounds {
         // fault unless code is execute-only; an unresolvable symbol is a
         // link-time error.
         //
-        // The kernel's `claim_linker_region` macros model this block as an
-        // allocation and document the requirements on it. `asm!` is
-        // deliberately not wrapped in `unsafe`, so that invoking this macro
-        // requires an `unsafe` context.
+        // The kernel's `claim_linker_region` macros model this block as
+        // returning a pointer to a linker-created allocation, and document
+        // the requirements on it. `asm!` is deliberately not wrapped in
+        // `unsafe`, so that invoking this macro requires an `unsafe` context.
+        //
+        // Options:
+        // - `pure`: the outputs are link-time constants, and in the kernel's
+        //   model every invocation returns a pointer to the same allocation,
+        //   so the compiler may merge or remove invocations.
+        // - `nomem`: only reads memory defined by this assembly (its literal
+        //   pool).
+        // - `nostack`: uses no stack.
+        // - `preserves_flags`: `ldr` and `b` modify no condition,
+        //   saturation, or floating-point status flags.
+        // - not `readonly`: superseded by `nomem`.
+        // - not `noreturn`: control returns to the caller.
+        // - not `raw`: the template uses `{start}` and `{end}` operands.
+        // - not `may_unwind`: cannot unwind.
         ::core::arch::asm!(
             ::core::concat!("ldr {start}, =", $start_sym),
             ::core::concat!("ldr {end}, =", $end_sym),
@@ -215,7 +229,7 @@ macro_rules! __linker_region_bounds {
             "1:",
             start = out(reg) start,
             end = out(reg) end,
-            options(nostack, preserves_flags),
+            options(pure, nomem, nostack, preserves_flags),
         );
 
         (start, end)
