@@ -183,3 +183,43 @@ pub fn is_interrupt_context() -> bool {
 pub fn is_interrupt_context() -> bool {
     unimplemented!()
 }
+
+#[cfg(all(target_arch = "arm", target_os = "none"))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __linker_symbol_ptr {
+    ($linker_sym:literal) => {{
+        // The below assembly loads the symbol address of `$linker_sym` into
+        // `address`.
+        let address: *mut u8;
+
+        // SAFETY: this assembly is guaranteed to run only on Cortex-M
+        // targets, loads one constant into one output register, and has no
+        // other side effects. It cannot fault at runtime; at worst it results
+        // in a link-time error if the specified symbols cannot be resolved.
+        unsafe {
+            ::core::arch::asm!(
+                ::core::concat!("ldr {address_reg}, =", $linker_sym),
+                address_reg = out(reg) address,
+                options(pure, readonly, nostack, preserves_flags),
+            );
+        }
+
+       ::core::option::Option::Some(address)
+    }}
+}
+
+// On not cortex-m just don't do anything.
+#[cfg(not(all(target_arch = "arm", target_os = "none")))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __linker_symbol_ptr {
+    ($linker_sym:literal) => {{ ::core::option::Option::None::<*mut ::core::primitive::u8> }};
+}
+
+/// Retrieve a `Option<*mut u8>` from a linker symbol.
+///
+/// The macro internally uses assembly to load the integer addresses of
+/// both symbols *without* creating any intermediate dereferenceable Rust
+/// objects over any parts of the memory region.
+pub use crate::__linker_symbol_ptr as linker_symbol_ptr;
