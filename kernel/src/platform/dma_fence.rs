@@ -41,43 +41,77 @@
 ///
 /// [1]: https://docs.riscv.org/reference/isa/_attachments/riscv-unprivileged.pdf
 ///
-/// # Implementations
-///
-/// Implementations may assume this trait is only used for DMA peripherals,
-/// where hardware has access to memory separate from normal load and store
-/// instructions executed on the CPU. Implementations do not need to provide
-/// any synchronization between loads and stores, for example to support
-/// multi-core execution. Implementations must correctly synchronize for all
-/// possible DMA operations on the chip.
-///
-/// Implementations may use any chip-specific DMA synchronization features that
-/// may exist on a particular microcontroller.
-///
 /// # Safety
 ///
-/// This is an `unsafe` trait, as users of it rely on correct
-/// [`acquire`](Self::acquire) and [`release`](Self::acquire) implementations to
-/// maintain soundness.
+/// Code that shares memory with DMA peripherals relies on these fences for
+/// soundness. An incorrect implementation can, for example, let DMA-issued
+/// writes become visible to Rust only *after* a shared reference to the buffer
+/// has been created, violating Rust's aliasing assumptions, or let a DMA
+/// peripheral read stale buffer contents.
 ///
-/// Incorrect implementations of this trait can introduce undefined
-/// behavior. For example, an incorrect [`acquire`](Self::acquire) operation
-/// could cause DMA-issued writes to memory to be visible to Rust only *after* a
-/// shared or immutable reference to this buffer is made accessible, which
-/// effectively violates Rust's no-alias assumptions.
+/// Implementations must guarantee the following for every `buf` passed to these
+/// methods, accounting for reordering by the compiler, the CPU, and any
+/// non-coherent caches:
+///
+/// 1. **Release:** All writes to `buf` performed before `release(buf)` is
+///    called are made visible to any DMA operation initiated by an MMIO access
+///    issued after `release(buf)` returns.
+///
+/// 2. **Acquire:** If `acquire(buf)` is called after the program has observed,
+///    through an MMIO or memory read, that a DMA operation has completed, then
+///    every read of `buf` performed after `acquire(buf)` returns observes all
+///    writes made to `buf` by that operation, and never an older value.
+///
+/// 3. **Scope:** Guarantees 1 and 2 hold for every DMA operation that an
+///    instance of the implementing type can be used with. An implementation may
+///    restrict this set (for example, to cache-coherent memory only) only if
+///    every way of constructing an instance guarantees that the instance will
+///    only be used within that set (for example, if all constructors are
+///    `unsafe` and pass this requirement to their callers).
+///
+/// Implementations may use any chip-specific DMA synchronization mechanism.
+/// They do not need to order memory accesses between CPU cores; this trait
+/// orders accesses only between the CPU and DMA peripherals.
+///
+/// Calling [`acquire`](Self::acquire) or [`release`](Self::release) at the
+/// wrong time is not itself unsafe, but guarantees 1 and 2 only hold when they
+/// are called as described above. Code that relies on these guarantees for
+/// soundness (e.g., before creating a reference into a buffer previously
+/// written by DMA) is responsible for calling them in that order.
 pub unsafe trait DmaFence: core::fmt::Debug + Send + Sync + Copy {
-    /// Expose prior writes to in-memory buffers to subsequent DMA operations.
+    /// Expose prior writes to `buf` to subsequent DMA operations.
     ///
-    /// Specifically, this function must ensure that any writes from Rust to the
-    /// buffer described by `ptr` and `len` _before_ this function, are visible
-    /// to any DMA operations, as long as these operations are initiated by MMIO read or write operations issued _after_ this function returns.
+    /// Call this after the last write to `buf` and before the MMIO access that
+    /// starts a DMA operation over `buf`.
+    ///
+    /// # Implementation Requirements
+    ///
+    /// Implementations must uphold guarantee 1 (**Release**) of the trait's
+    /// `# Safety` section: all writes to `buf` performed before this call are
+    /// made visible to any DMA operation initiated by an MMIO access issued
+    /// after this call returns. Among other things, this means the compiler
+    /// must not sink prior writes to `buf` past this call and, on platforms
+    /// with non-coherent caches, dirty cache lines covering `buf` must be
+    /// written back to memory before this call returns.
     fn release<T>(self, buf: *mut [T]);
 
-    /// Expose prior writes by DMA peripherals to subsequent memory reads.
+    /// Expose writes to `buf` by a completed DMA operation to subsequent
+    /// reads.
     ///
-    /// Specifically, this function must ensure that any Rust reads of the buffer described by `ptr` and `len`, performed _after_ this function returns,
-    /// reflect all writes made by DMA operations finished _before_ this
-    /// function ran.
+    /// Call this after observing, through an MMIO or memory read, that the DMA
+    /// operation over `buf` has completed, and before reading `buf` or creating
+    /// a reference to it. Calling it earlier is not unsafe in itself, but the
+    /// guarantee below does not hold in that case.
     ///
-    /// This function must be called _after_ the program has observed that the DMA operation finished, by reading a status field through an MMIO or memory read.
+    /// # Implementation Requirements
+    ///
+    /// Implementations must uphold guarantee 2 (**Acquire**) of the trait's
+    /// `# Safety` section: when called after the DMA operation's completion has
+    /// been observed, every read of `buf` performed after this call returns
+    /// observes all writes made to `buf` by that operation, and never an older
+    /// value. Among other things, this means the compiler must not hoist later
+    /// reads of `buf` above this call and, on platforms with non-coherent
+    /// caches, any cache lines covering `buf` must be invalidated before this
+    /// call returns.
     fn acquire<T>(self, buf: *mut [T]);
 }
