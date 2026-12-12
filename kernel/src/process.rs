@@ -596,6 +596,19 @@ pub trait Process {
     /// Also optional.
     fn update_heap_start_pointer(&self, heap_pointer: *const u8);
 
+    /// Make the first `code_size` bytes of process RAM read and execute only,
+    /// so the process can run code it copied there. A process can only do this
+    /// once.
+    ///
+    /// ## Returns
+    ///
+    /// On error, returns [`ErrorCode::NOSUPPORT`] if the process was compiled
+    /// for a fixed address, [`ErrorCode::ALREADY`] if it already did this,
+    /// [`ErrorCode::INVAL`] if `code_size` is zero or the code would end past
+    /// the app break, or [`ErrorCode::FAIL`] if the process is not running or
+    /// the MPU cannot protect the code.
+    fn seal_code(&self, code_size: usize) -> Result<(), ErrorCode>;
+
     /// Creates a [`ReadWriteProcessBuffer`] from the given offset and size in
     /// process memory.
     ///
@@ -1148,6 +1161,9 @@ pub struct ProcessAddresses {
     /// The address immediately after the end of the region allocated for this
     /// process in memory.
     pub sram_end: usize,
+    /// The address immediately after the end of the code at the start of the
+    /// process's memory, if the process made it read and execute only.
+    pub sram_code_end: Option<usize>,
 
     /// The address of the start of the process's heap, if known. Note, managing
     /// this is completely up to the process, and the kernel relies on the
