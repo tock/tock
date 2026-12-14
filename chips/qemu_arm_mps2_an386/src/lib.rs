@@ -14,27 +14,19 @@
 /// table below.
 pub use cortexm4::CortexM4;
 
-use cortexm4::{CortexMVariant, initialize_ram_jump_to_main, unhandled_interrupt};
-
-extern "C" {
-    // _estack is not really a function, but it makes the types work.
-    // You should never actually invoke it!!
-    //
-    // Keep this in the chip crate: `process_console` declares `_estack` as
-    // data, and LTO can't hold both types in one unit -- it renames ours to
-    // `_estack.1` and the link then fails, blaming an unrelated line.
-    fn _estack();
-}
+use cortexm4::{CortexMVariant, unhandled_interrupt};
 
 #[cfg_attr(
     all(target_arch = "arm", target_os = "none"),
     link_section = ".vectors"
 )]
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), used)]
-/// ARM Cortex-M Vector Table
-pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
-    _estack,                      // Stack Pointer
-    initialize_ram_jump_to_main,  // Reset Handler
+/// Cortex-M vector table entries from NMI onwards.
+///
+/// The first two entries (initial stack pointer and reset handler) come from
+/// the board's `tock_entry!()`, which places them immediately before this
+/// table.
+pub static BASE_VECTORS: [unsafe extern "C" fn(); 14] = [
     unhandled_interrupt,          // NMI
     CortexM4::HARD_FAULT_HANDLER, // Hard Fault
     unhandled_interrupt,          // Memory Management Fault

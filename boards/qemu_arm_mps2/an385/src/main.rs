@@ -28,9 +28,16 @@ static PANIC_RESOURCES: SingleThreadValue<
     >,
 > = SingleThreadValue::new();
 
+// Generate the reset handler and the first two vector table entries. The reset
+// handler initializes RAM and then calls `main`.
+cortexm3::tock_entry!(main);
+
 /// Main function called after RAM initialized.
-#[no_mangle]
-pub unsafe fn main() -> ! {
+///
+/// # Safety
+///
+/// Only called once, by the reset handler that `tock_entry!()` generates.
+unsafe extern "C" fn main() -> ! {
     // SAFETY: `main` is only ever invoked once, by the reset handler, before
     // anything else touches the chip's peripherals or kernel state -- see
     // `mps2_base::start()`'s safety doc. `CortexM3` is this board's actual CPU

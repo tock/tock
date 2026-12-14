@@ -8,13 +8,7 @@
 // Increase the recursion limit for SRSS Registers
 #![recursion_limit = "512"]
 
-use cortexm33::{CortexM33, CortexMVariant, initialize_ram_jump_to_main, unhandled_interrupt};
-
-extern "C" {
-    // _estack is not really a function, but it makes the types work
-    // You should never actually invoke it!!
-    fn _estack();
-}
+use cortexm33::{CortexM33, CortexMVariant, unhandled_interrupt};
 
 #[cfg_attr(
     all(target_arch = "arm", target_os = "none"),
@@ -22,9 +16,12 @@ extern "C" {
 )]
 // used Ensures that the symbol is kept until the final binary
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), used)]
-pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
-    _estack,
-    initialize_ram_jump_to_main,
+/// Cortex-M vector table entries from NMI onwards.
+///
+/// The first two entries (initial stack pointer and reset handler) come from
+/// the board's `tock_entry!()`, which places them immediately before this
+/// table.
+pub static BASE_VECTORS: [unsafe extern "C" fn(); 14] = [
     unhandled_interrupt,           // NMI
     CortexM33::HARD_FAULT_HANDLER, // Hard Fault
     unhandled_interrupt,           // MemManage

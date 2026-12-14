@@ -30,8 +30,6 @@ pub mod mpu {
 pub use cortexm::CortexMVariant;
 pub use cortexm::dma_fence;
 pub use cortexm::dwt;
-pub use cortexm::entry;
-pub use cortexm::initialize_ram_jump_to_main;
 pub use cortexm::nvic;
 pub use cortexm::scb;
 pub use cortexm::semihosting;

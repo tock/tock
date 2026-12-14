@@ -57,17 +57,10 @@ macro_rules! tock_entry {
         // - INPUTS: No registers are used as inputs.
         // - OUTPUTS: This does not directly write any registers. All registers
         //   set by called functions will be restored by those functions.
-        // - Options set:
-        //   - noreturn: This will not fall through: main() does not return,
-        //     and worst case the `udf` instruction will hardfault.
-        // - Options not set:
-        //   - nomem: Function calls will use memory.
-        //   - nostack: Function calls will use the stack.
-        //   - preserves_flags: Function calls will likely set flags.
-        //   - pure: Function calls will likely have side effects.
-        //   - readonly: Function calls will write memory
-        //   - att_syntax: not on arm
-        //   - raw: not required
+        // - The reset handler does not fall through: main() does not return,
+        //   and worst case the `udf` instruction will hardfault.
+        // - `global_asm!()` takes no `asm!()` options (such as `noreturn`); the
+        //   guarantees above are what those options would otherwise state.
         #[cfg(all(target_arch = "arm", target_os = "none"))]
         ::core::arch::global_asm!(
             "
@@ -111,7 +104,6 @@ tock_reset_handler:
             ",
             initialize_ram = sym $crate::initialize_ram,
             entry_fn = sym $entry_fn,
-            options(noreturn),
         );
 
         // Create a helper function to get the address of the vector table.

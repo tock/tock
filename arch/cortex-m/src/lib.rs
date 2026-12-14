@@ -150,8 +150,7 @@ pub unsafe extern "C" fn unhandled_interrupt() {
 ///
 /// See <https://github.com/tock/tock/issues/2222> for more information.
 ///
-/// This is called from the reset handler that [`tock_entry!`] generates, and
-/// from [`initialize_ram_jump_to_main`].
+/// This is called from the reset handler that [`tock_entry!`] generates.
 ///
 /// # Safety
 ///
@@ -211,40 +210,6 @@ pub unsafe extern "C" fn initialize_ram() {
 
     bx lr
         "
-    );
-}
-
-/// Reset handler for boards that do not use [`tock_entry!`]: initializes RAM
-/// and then calls the board's `main`, which it finds by symbol name.
-///
-/// # Safety
-///
-/// ## `naked`
-///
-/// - INPUTS: This does not use the existing value of any registers.
-/// - OUTPUTS: This does not write any callee-saved registers, and only uses
-///   caller-saved registers.
-/// - This does not fall-through, it branches at the end.
-///
-/// ## `no_mangle`
-///
-/// We use `initialize_ram_jump_to_main` as a symbol in the linker file. This is
-/// the only user of the name `initialize_ram_jump_to_main` and no other symbol
-/// may use the same name.
-#[cfg(all(target_arch = "arm", target_os = "none"))]
-#[unsafe(naked)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn initialize_ram_jump_to_main() {
-    use core::arch::naked_asm;
-    naked_asm!(
-        "
-    bl {initialize_ram}
-
-    // Now that memory has been initialized, we can jump to main() where the
-    // board initialization takes place and Rust code starts.
-    bl main
-        ",
-        initialize_ram = sym initialize_ram,
     );
 }
 
@@ -431,11 +396,6 @@ pub fn print_cortexm_state(writer: &mut dyn Write) {
 
 #[cfg(not(all(target_arch = "arm", target_os = "none")))]
 pub unsafe extern "C" fn unhandled_interrupt() {
-    unimplemented!()
-}
-
-#[cfg(not(all(target_arch = "arm", target_os = "none")))]
-pub unsafe extern "C" fn initialize_ram_jump_to_main() {
     unimplemented!()
 }
 

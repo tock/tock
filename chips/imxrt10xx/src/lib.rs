@@ -24,13 +24,7 @@ pub mod iomuxc_snvs;
 pub mod lpi2c;
 pub mod lpuart;
 
-use cortexm7::{CortexM7, CortexMVariant, initialize_ram_jump_to_main, unhandled_interrupt};
-
-extern "C" {
-    // _estack is not really a function, but it makes the types work
-    // You should never actually invoke it!!
-    fn _estack();
-}
+use cortexm7::{CortexM7, CortexMVariant, unhandled_interrupt};
 
 #[cfg_attr(
     all(target_arch = "arm", target_os = "none"),
@@ -38,9 +32,12 @@ extern "C" {
 )]
 // used Ensures that the symbol is kept until the final binary
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), used)]
-pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
-    _estack,
-    initialize_ram_jump_to_main,
+/// Cortex-M vector table entries from NMI onwards.
+///
+/// The first two entries (initial stack pointer and reset handler) come from
+/// the board's `tock_entry!()`, which places them immediately before this
+/// table.
+pub static BASE_VECTORS: [unsafe extern "C" fn(); 14] = [
     unhandled_interrupt,          // NMI
     CortexM7::HARD_FAULT_HANDLER, // Hard Fault
     unhandled_interrupt,          // MemManage
@@ -56,17 +53,6 @@ pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
     unhandled_interrupt,       // PendSV
     CortexM7::SYSTICK_HANDLER, // SysTick
 ];
-
-pub(crate) fn initialize_vector_table() {
-    // # Safety
-    //
-    // The vector table must setup function pointers for the thumb core
-    // correctly. Because `BASE_VECTORS` is the correct data type this is
-    // safe.
-    unsafe {
-        cortexm7::scb::set_vector_table_offset(BASE_VECTORS.as_ptr().cast::<()>());
-    }
-}
 
 // imxrt 1050 has total of 160 interrupts
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), link_section = ".irqs")]

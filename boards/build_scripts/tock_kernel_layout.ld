@@ -40,6 +40,9 @@
  */
 
 PAGE_SIZE = DEFINED(PAGE_SIZE) ? PAGE_SIZE : 512;
+/* Default entry point, used by RISC-V and x86 boards. Cortex-M boards set
+ * `ENTRY(tock_reset_handler)` in their own linker script before including
+ * this file; rust-lld uses the first ENTRY() it sees. */
 ENTRY(initialize_ram_jump_to_main)
 
 SECTIONS
@@ -92,9 +95,10 @@ SECTIONS
          *
          * http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.dui0553a/BABIFJFG.html
          *
-         * Boards that use the `tock_entry!()` macro from `cortexm` provide the
-         * first two entries (initial stack pointer and reset handler) in
-         * `.vectors.entry`, which must come first. This rule has to be listed
+         * Cortex-M boards provide the first two entries (initial stack pointer
+         * and reset handler) with the `tock_entry!()` macro from `cortexm`, in
+         * `.vectors.entry`, which must come first. Chips provide the rest,
+         * starting at NMI. This rule has to be listed
          * separately: within one `*(...)` pattern list, sections are placed in
          * input-file order, which would not guarantee that the board crate's
          * section precedes the chip crate's `.vectors`.
