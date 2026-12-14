@@ -198,29 +198,6 @@ impl<const HZ: u32> SysTickFrequency for FixedHz<HZ> {
     }
 }
 
-/// A SysTick frequency read from the `SYST_CALIB.TENMS` register.
-///
-/// Use this if the core implementation has a pre-calibration value in
-/// hardware.
-pub struct HardwareCalibrated;
-
-impl SysTickFrequency for HardwareCalibrated {
-    fn hertz(&self) -> u32 {
-        // The `tenms` register is the reload value for 10ms, so
-        // Hertz = number of tics in 1 second = tenms * 100
-        let tenms = SYSTICK_BASE.syst_calib.read(CalibrationValue::TENMS);
-        tenms * 100
-    }
-
-    fn tics_to_us(&self, tics: u32) -> u32 {
-        runtime_tics_to_us(tics, self.hertz())
-    }
-
-    fn us_to_tics(&self, us: u32) -> u32 {
-        runtime_us_to_tics(us, self.hertz())
-    }
-}
-
 /// A SysTick frequency set at runtime.
 ///
 /// Use this only if the SysTick clock can change while the kernel runs. If
@@ -255,25 +232,15 @@ impl SysTickFrequency for DynamicHz {
 ///
 /// Documented in the Cortex-MX Devices Generic User Guide, Chapter 4.4.
 ///
-/// - `F` specifies if the frequency is fixed, read from the calibration
-///   register, or set at runtime.
+/// - `F` specifies if the frequency is fixed at compile time or set at
+///   runtime.
 /// - `EXTERNAL_CLOCK` is `true` if there is an external reference clock.
-pub struct SysTick<F: SysTickFrequency = HardwareCalibrated, const EXTERNAL_CLOCK: bool = false> {
+pub struct SysTick<F: SysTickFrequency, const EXTERNAL_CLOCK: bool = false> {
     frequency: F,
 }
 
 const BASE_ADDR: *const SystickRegisters = 0xE000E010 as *const SystickRegisters;
 const SYSTICK_BASE: StaticRef<SystickRegisters> = unsafe { StaticRef::new(BASE_ADDR) };
-
-impl<const EXTERNAL_CLOCK: bool> SysTick<HardwareCalibrated, EXTERNAL_CLOCK> {
-    /// Initialize the `SysTick` using the frequency calibration value in
-    /// hardware.
-    pub fn new() -> Self {
-        Self {
-            frequency: HardwareCalibrated,
-        }
-    }
-}
 
 impl<const EXTERNAL_CLOCK: bool> SysTick<DynamicHz, EXTERNAL_CLOCK> {
     /// Initialize the `SysTick` with a frequency that can be changed at

@@ -35,7 +35,7 @@ type GpioHw = stm32u545::gpio::Pin<'static>;
 type ChipHw =
     stm32u545::chip::Stm32u5xx<'static, stm32u545::chip::Stm32u5xxDefaultPeripherals<'static>>;
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
-type SchedulerTimerInUse = cortexm33::systick::SysTick;
+type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<16_000_000>>;
 
 type GpioDriver = components::gpio::GpioComponentType<GpioHw>;
 
@@ -601,7 +601,7 @@ unsafe fn start() -> (
             console,
             scheduler: components::sched::round_robin::RoundRobinComponent::new(processes)
                 .finalize(components::round_robin_component_static!(NUM_PROCS)),
-            systick: SchedulerTimerInUse::new(),
+            systick: SchedulerTimerInUse::new_fixed_frequency(),
             led,
             i2c,
             button,

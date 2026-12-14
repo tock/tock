@@ -123,7 +123,7 @@ type Ieee802154MacDevice =
     components::ieee802154::Ieee802154ComponentMacDeviceType<Rf233, sam4l::aes::Aes<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
 
 kernel::define_capability_type!(ProcessConsoleCap:
     kernel::capabilities::ProcessManagementCapability,
@@ -846,7 +846,7 @@ unsafe fn start() -> (
         nrf51822: nrf_serialization,
         nonvolatile_storage,
         scheduler,
-        systick: SchedulerTimerInUse::new(),
+        systick: SchedulerTimerInUse::new_fixed_frequency(),
     };
 
     // Need to initialize the UART for the nRF51 serialization.
