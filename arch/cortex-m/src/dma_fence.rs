@@ -6,12 +6,7 @@
 
 use kernel::platform::dma_fence::DmaFence;
 
-#[derive(Debug, Copy, Clone)]
-pub struct CortexMDmaFence {
-    _private: (),
-}
-
-/// An implementation of [DmaFence] for ARM Cortex-M systems.
+/// An implementation of [`DmaFence`] for ARM Cortex-M systems.
 ///
 /// The provided `release` and `acquire` methods use opaque assembly
 /// blocks and the THUMB `DMB` instructions to make prior writes to
@@ -20,23 +15,51 @@ pub struct CortexMDmaFence {
 /// Programming Guide to Memory Barrier Instructions [1].
 ///
 /// [1]: https://developer.arm.com/documentation/dai0321/a/
+#[derive(Debug, Copy, Clone)]
+pub struct CortexMDmaFence {
+    _private: (),
+}
+
 impl CortexMDmaFence {
-    /// Construct a new [CortexMDmaFence].
+    /// Construct a new [`CortexMDmaFence`].
     ///
     /// # Safety
     ///
-    /// Users of this function guarantee that this fence is an appropriate
-    /// implementation of [`DmaFence`] for the platform on which this code is
-    /// running. In practice, this means that users must assert to be running on
-    /// an ARM Cortex-M (ARM-v6m / ARM-v7m) CPU.
+    /// The caller must ensure that this instance (and any copies of it) is only
+    /// used with DMA buffers that are not covered by an enabled data cache, as
+    /// `CortexMDmaFence` performs no cache maintenance. This holds on Cortex-M
+    /// cores without a data cache (e.g., Cortex-M0, M3, M4, M33), and on cores
+    /// with one (e.g., Cortex-M7) only when the data cache is disabled or the
+    /// buffers are in non-cacheable memory.
     pub unsafe fn new() -> Self {
         Self { _private: () }
     }
 }
 
-// SAFETY: To the best of our understanding this implementation correctly
-// implements the required properties of the [`DmaFence`] interface on Cortex-M
-// MCUs.
+// SAFETY: This implementation upholds the guarantees of the [`DmaFence`]
+// trait's safety section as follows:
+//
+// 1. **Release**: The `asm!` block in `release` does not set `nomem` and takes
+//    a pointer derived from `slice_ptr` as an input, so the compiler must
+//    assume the block reads all of `slice_ptr`. It therefore cannot sink
+//    earlier writes to `slice_ptr` past the block. The `DMB` instruction then
+//    ensures that, in hardware, all memory accesses before it are observed
+//    before any memory access after it, including the MMIO access that starts
+//    the DMA operation. This follows the ARM guidance for DMA in [AN321].
+//
+// 2. **Acquire**: Symmetrically, the `asm!` block in `acquire` does not set
+//    `nomem`, so the compiler must assume it writes all of `slice_ptr`. It
+//    therefore cannot hoist later reads of `slice_ptr` above the block, or
+//    reuse values of `slice_ptr` it read before the block. The `DMB` ensures
+//    that the MMIO or memory read that observed the DMA operation's completion
+//    is ordered before any subsequent read of `slice_ptr`.
+//
+// 3. **Scope**: `DMB` orders memory accesses but performs no cache maintenance.
+//    Guarantees 1 and 2 therefore hold only when `slice_ptr` is not covered by
+//    an enabled data cache. This restriction is placed on callers of the
+//    `unsafe` constructor [`CortexMDmaFence::new`].
+//
+// [AN321]: https://developer.arm.com/documentation/dai0321/a/
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 unsafe impl DmaFence for CortexMDmaFence {
     fn release<T>(self, slice_ptr: *mut [T]) {
