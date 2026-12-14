@@ -285,6 +285,22 @@ impl PartialEq<mpu::Region> for CortexMRegion {
 }
 
 impl CortexMRegion {
+    /// Create a region descriptor for MPU region number `region_num`.
+    ///
+    /// ## Arguments
+    ///
+    ///  - `subregions`: selects which of the region's eight equally sized
+    ///    subregions are enabled:
+    ///
+    ///     - `None`: no subregion mask is applied, so the entire region is
+    ///       enabled.
+    ///     - `Some((start, length))`: only the `length` subregions with
+    ///       indices `start <= i < start + length` are enabled. Subregion `i`
+    ///       covers
+    ///       `[region_start + i * region_size / 8, region_start + (i + 1) * region_size / 8)`.
+    ///       `start + length` must be at most 8, or this returns `None`. A
+    ///       `length` of 0 disables every subregion: the region grants no
+    ///       access, but still records its location.
     fn new(
         logical_start: *const u8,
         logical_size: usize,
@@ -338,15 +354,18 @@ impl CortexMRegion {
             + execute;
 
         // If using subregions, add a subregion mask. The mask is a 8-bit
-        // bitfield where `0` indicates that the corresponding subregion is enabled.
-        // To compute the mask, we start with all subregions disabled and enable
-        // the ones in the inclusive range [min_subregion, max_subregion].
-        if let Some((min_subregion, max_subregion)) = subregions {
-            let mask = (min_subregion..=max_subregion).fold(u8::MAX, |res, i| {
-                // Enable subregions bit by bit (1 ^ 1 == 0)
-                res ^ (1 << i)
-            });
-            attributes += RegionAttributes::SRD.val(mask as u32);
+        // bitfield where `0` indicates that the corresponding subregion is
+        // enabled. We enable the `length` subregions starting at `start` and
+        // disable the rest. A `length` of 0 disables every subregion, so the
+        // region grants no access but keeps its location.
+        if let Some((start, length)) = subregions {
+            let end = start.saturating_add(length);
+            if end > 8 {
+                return None;
+            }
+            // `start <= end <= 8`, so neither shift overflows a `u16`.
+            let enabled = (1u16 << end) - (1u16 << start);
+            attributes += RegionAttributes::SRD.val((!enabled as u8) as u32);
         }
 
         Some(CortexMRegion {
@@ -356,6 +375,8 @@ impl CortexMRegion {
         })
     }
 
+    /// Create an unallocated region slot with no location, and the
+    /// hardware region disabled.
     fn empty(region_num: usize) -> CortexMRegion {
         CortexMRegion {
             location: None,
@@ -527,14 +548,13 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> mpu::MPU
                 // regions between `region_start` (MPU) and `start` (memory).
                 let min_subregion = (start - underlying_region_start) / subregion_size;
 
-                // The index of the last subregion to activate is the number of
-                // regions that fit in `len`, plus the `min_subregion`, minus one
-                // (because subregions are zero-indexed).
-                let max_subregion = min_subregion + size / subregion_size - 1;
+                // The number of subregions to activate is the number of
+                // subregions that fit in `size`.
+                let num_subregions = size / subregion_size;
 
                 region_start = underlying_region_start;
                 region_size = underlying_region_size;
-                subregions = Some((min_subregion, max_subregion));
+                subregions = Some((min_subregion, num_subregions));
             } else {
                 // In this case, we can't use subregions to solve the alignment
                 // problem. Instead, we round up `size` to a power of two and
@@ -694,24 +714,19 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> mpu::MPU
             region_start as *const u8,
             region_size,
             0,
-            Some((0, num_enabled_subregions0 - 1)),
+            Some((0, num_enabled_subregions0)),
             permissions,
         )?;
 
-        // We cannot have a completely unused MPU region
-        let region1 = if num_enabled_subregions1 == 0 {
-            CortexMRegion::empty(1)
-        } else {
-            CortexMRegion::new(
-                (region_start + region_size) as *const u8,
-                region_size,
-                (region_start + region_size) as *const u8,
-                region_size,
-                1,
-                Some((0, num_enabled_subregions1 - 1)),
-                permissions,
-            )?
-        };
+        let region1 = CortexMRegion::new(
+            (region_start + region_size) as *const u8,
+            region_size,
+            (region_start + region_size) as *const u8,
+            region_size,
+            1,
+            Some((0, num_enabled_subregions1)),
+            permissions,
+        )?;
 
         config.regions[0] = region0;
         config.regions[1] = region1;
@@ -768,25 +783,21 @@ unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> mpu::MPU
             region_start as *const u8,
             region_size,
             0,
-            Some((0, num_enabled_subregions0 - 1)),
+            Some((0, num_enabled_subregions0)),
             permissions,
         )
         .ok_or(())?;
 
-        let region1 = if num_enabled_subregions1 == 0 {
-            CortexMRegion::empty(1)
-        } else {
-            CortexMRegion::new(
-                (region_start + region_size) as *const u8,
-                region_size,
-                (region_start + region_size) as *const u8,
-                region_size,
-                1,
-                Some((0, num_enabled_subregions1 - 1)),
-                permissions,
-            )
-            .ok_or(())?
-        };
+        let region1 = CortexMRegion::new(
+            (region_start + region_size) as *const u8,
+            region_size,
+            (region_start + region_size) as *const u8,
+            region_size,
+            1,
+            Some((0, num_enabled_subregions1)),
+            permissions,
+        )
+        .ok_or(())?;
 
         config.regions[0] = region0;
         config.regions[1] = region1;
