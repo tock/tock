@@ -29,6 +29,16 @@
 /// DMA buffers in the presence of compiler reordering and, if present on the
 /// target platform, hardware reordering or non-coherent caches.
 ///
+/// Implementations may use any chip-specific DMA synchronization mechanism.
+/// They do not need to order memory accesses between CPU cores; this trait
+/// orders accesses only between the CPU and DMA peripherals.
+///
+/// Calling [`acquire`](Self::acquire) or [`release`](Self::release) at the
+/// wrong time is not itself unsafe, but safety guarantees 1 and 2 only hold
+/// when they are called as described above. Code that relies on these
+/// guarantees for soundness (e.g., before creating a reference into a buffer
+/// previously written by DMA) is responsible for calling them in that order.
+///
 /// Ordinarily, we'd use the built-in [`core::sync::atomic::fence`] for this,
 /// but that explicitly cannot be used to establish synchronization among
 /// non-atomic accesses. Additionally, certain platforms require
@@ -46,21 +56,22 @@
 /// Code that shares memory with DMA peripherals relies on these fences for
 /// soundness. An incorrect implementation can, for example, let DMA-issued
 /// writes become visible to Rust only *after* a shared reference to the buffer
-/// has been created, violating Rust's aliasing assumptions, or let a DMA
-/// peripheral read stale buffer contents.
+/// has been created, violating Rust's aliasing assumptions.
 ///
 /// Implementations must guarantee the following for every `buf` passed to these
 /// methods, accounting for reordering by the compiler, the CPU, and any
 /// non-coherent caches:
 ///
 /// 1. **Release:** All writes to `buf` performed before `release(buf)` is
-///    called are made visible to any DMA operation initiated by an MMIO access
-///    issued after `release(buf)` returns.
+///    called are made visible to any DMA operation initiated after
+///    `release(buf)` returns. `buf`'s provenance is made available to code
+///    outside the Rust abstract machine (e.g., the DMA hardware) until
+///    `acquire(buf)` is called.
 ///
-/// 2. **Acquire:** If `acquire(buf)` is called after the program has observed,
-///    through an MMIO or memory read, that a DMA operation has completed, then
-///    every read of `buf` performed after `acquire(buf)` returns observes all
-///    writes made to `buf` by that operation, and never an older value.
+/// 2. **Acquire:** If `acquire(buf)` is called after the program has observed
+///    that a DMA operation has completed, then every read of `buf` performed
+///    after `acquire(buf)` returns observes all writes made to `buf` by that
+///    operation, and never an older value.
 ///
 /// 3. **Scope:** Guarantees 1 and 2 hold for every DMA operation that an
 ///    instance of the implementing type can be used with. An implementation may
@@ -68,28 +79,18 @@
 ///    every way of constructing an instance guarantees that the instance will
 ///    only be used within that set (for example, if all constructors are
 ///    `unsafe` and pass this requirement to their callers).
-///
-/// Implementations may use any chip-specific DMA synchronization mechanism.
-/// They do not need to order memory accesses between CPU cores; this trait
-/// orders accesses only between the CPU and DMA peripherals.
-///
-/// Calling [`acquire`](Self::acquire) or [`release`](Self::release) at the
-/// wrong time is not itself unsafe, but guarantees 1 and 2 only hold when they
-/// are called as described above. Code that relies on these guarantees for
-/// soundness (e.g., before creating a reference into a buffer previously
-/// written by DMA) is responsible for calling them in that order.
 pub unsafe trait DmaFence: core::fmt::Debug + Send + Sync + Copy {
     /// Expose prior writes to `buf` to subsequent DMA operations.
     ///
-    /// Call this after the last write to `buf` and before the MMIO access that
-    /// starts a DMA operation over `buf`.
+    /// Call this after the last write to `buf` and operation that starts a DMA
+    /// operation over `buf`.
     ///
     /// # Implementation Requirements
     ///
     /// Implementations must uphold guarantee 1 (**Release**) of the trait's
-    /// `# Safety` section: all writes to `buf` performed before this call are
-    /// made visible to any DMA operation initiated by an MMIO access issued
-    /// after this call returns. Among other things, this means the compiler
+    /// `Safety` section: all writes to `buf` performed before this call are
+    /// made visible to any DMA operation issued after this call returns. Among
+    /// other things, this means the compiler
     /// must not sink prior writes to `buf` past this call and, on platforms
     /// with non-coherent caches, dirty cache lines covering `buf` must be
     /// written back to memory before this call returns.
