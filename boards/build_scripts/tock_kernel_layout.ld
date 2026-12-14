@@ -91,7 +91,15 @@ SECTIONS
          * chip-specific, which Tock defines in a separate .irqs section
          *
          * http://infocenter.arm.com/help/index.jsp?topic=/com.arm.doc.dui0553a/BABIFJFG.html
+         *
+         * Boards that use the `tock_entry!()` macro from `cortexm` provide the
+         * first two entries (initial stack pointer and reset handler) in
+         * `.vectors.entry`, which must come first. This rule has to be listed
+         * separately: within one `*(...)` pattern list, sections are placed in
+         * input-file order, which would not guarantee that the board crate's
+         * section precedes the chip crate's `.vectors`.
          */
+        KEEP(*(.vectors.entry))
         KEEP(*(.vectors .vectors.*))
         KEEP(*(.irqs))
 

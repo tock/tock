@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2022.
 
-use cortexm4f::{CortexM4F, CortexMVariant, initialize_ram_jump_to_main, scb, unhandled_interrupt};
+use cortexm4f::{CortexM4F, CortexMVariant, entry, scb, unhandled_interrupt};
 
 /*
  * Adapted from crt1.c which was relicensed by the original author from
@@ -13,24 +13,18 @@ use cortexm4f::{CortexM4F, CortexMVariant, initialize_ram_jump_to_main, scb, unh
  * Copyright 2016, Michael Andersen <m.andersen@eecs.berkeley.edu>
  */
 
-extern "C" {
-    // _estack is not really a function, but it makes the types work
-    // You should never actually invoke it!!
-    fn _estack();
-}
-
 #[cfg_attr(
     all(target_arch = "arm", target_os = "none"),
     link_section = ".vectors"
 )]
 // used Ensures that the symbol is kept until the final binary
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), used)]
-/// ARM Cortex M Vector Table
-pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
-    // Stack Pointer
-    _estack,
-    // Reset Handler
-    initialize_ram_jump_to_main,
+/// ARM Cortex M Vector Table, starting at NMI.
+///
+/// The first two entries (initial stack pointer and reset handler) come from
+/// the board's `cortexm::tock_entry!()`, which places them immediately before
+/// this table.
+pub static BASE_VECTORS: [unsafe extern "C" fn(); 14] = [
     // NMI
     unhandled_interrupt,
     // Hard Fault
@@ -165,9 +159,10 @@ pub(crate) fn initialize_vector_table() {
     // # Safety
     //
     // The vector table must setup function pointers for the thumb core
-    // correctly. Because `BASE_VECTORS` is the correct data type this is
-    // safe.
+    // correctly. The table starts with the two entries from the board's
+    // `tock_entry!()`, followed by `BASE_VECTORS` and `IRQS`, all of the
+    // correct data type, so this is safe.
     unsafe {
-        scb::set_vector_table_offset(BASE_VECTORS.as_ptr().cast::<()>());
+        scb::set_vector_table_offset(entry::vector_table_start());
     }
 }
