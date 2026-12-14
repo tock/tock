@@ -23,8 +23,8 @@
 /// - The first two vector table entries (initial stack pointer and reset
 ///   handler), in the `.vectors.entry` section, which the Tock linker script
 ///   puts first in flash. Their address is the label
-///   `_tock_cortexm_vector_table`.
-/// - The reset handler, `_tock_cortexm_reset_handler`, which initializes RAM
+///   `cortexm_vector_table`.
+/// - The reset handler, `tock_reset_handler`, which initializes RAM
 ///   and then calls `entry_fn`.
 ///
 /// It also generates, in the board crate, `fn get_vector_table_ptr() -> *const
@@ -48,7 +48,7 @@
 /// reset handler, before including `tock_kernel_layout.ld`:
 ///
 /// ```text
-/// ENTRY(_tock_cortexm_reset_handler)
+/// ENTRY(tock_reset_handler)
 /// ```
 ///
 /// rust-lld uses the first `ENTRY()` it sees, so this overrides the one in
@@ -60,19 +60,19 @@
 /// The assembly defines two global labels, the only names this macro adds to
 /// the binary's symbol table:
 ///
-/// - `_tock_cortexm_vector_table`: read only by the generated
+/// - `cortexm_vector_table`: read only by the generated
 ///   `get_vector_table_ptr()`. It is global so the Rust reference to it
 ///   resolves at link time, but nothing outside this macro's expansion uses
 ///   it.
-/// - `_tock_cortexm_reset_handler`: named by the board's `ENTRY()`.
+/// - `tock_reset_handler`: named by the board's `ENTRY()`.
 ///
 /// It also refers to `_estack`, the initial stack pointer, which the Tock
 /// linker script defines.
 #[macro_export]
 macro_rules! tock_entry {
     ($entry_fn:path) => {
-        // Check that the entry function has the C ABI and never returns,
-        // before the reset handler calls it below.
+        // Ensure `main()` has type signature `fn main() -> !`. Otherwise
+        // fail to compile.
         const _: unsafe extern "C" fn() -> ! = $entry_fn;
 
         // ### Safety
@@ -91,29 +91,49 @@ macro_rules! tock_entry {
         #[cfg(all(target_arch = "arm", target_os = "none"))]
         ::core::arch::global_asm!(
             "
+    // Create the first two entries of the vector table.
+    //
+    // The chip crate owns the remaining entries, but the first two, specifically
+    // index 1, need to be set by the board to specify which code runs after reset.
+    //
+    // Vector table:
+    // ```
+    // vectors[0] = Initial Stack Pointer
+    // vectors[1] = Reset Handler
+    // ```
+    //
+    // This must be the first thing in the text section, so its section is defined
+    // as `.vectors.entry`.
     .pushsection .vectors.entry, \"a\", %progbits
     .p2align 2
-    .global _tock_cortexm_vector_table
-_tock_cortexm_vector_table:
-    .word _estack                       // Initial stack pointer
-    .word _tock_cortexm_reset_handler   // Reset handler
+    .global cortexm_vector_table
+cortexm_vector_table:
+    .word _estack                     // Initial stack pointer
+    .word tock_reset_handler          // Reset handler
     .popsection
 
-    .pushsection .text._tock_cortexm_reset_handler, \"ax\", %progbits
+    // Create the reset handler code itself.
+    //
+    // This assembly is what the reset handler vector table entry points to.
+    .pushsection .text.tock_reset_handler, \"ax\", %progbits
     .p2align 1
-    .global _tock_cortexm_reset_handler
-    .type _tock_cortexm_reset_handler, %function
+    .global tock_reset_handler
+    .type tock_reset_handler, %function
     .thumb_func
-_tock_cortexm_reset_handler:
-    bl {initialize_ram}
-    bl {entry_fn}
-    udf #0
-    .size _tock_cortexm_reset_handler, . - _tock_cortexm_reset_handler
+
+tock_reset_handler:
+    bl {initialize_ram}               // initialize_ram(); Must happen before any Rust code.
+    bl {entry_fn}                     // main(); Run the actual kernel.
+    udf #0                            // main() does not return, but be defensive. Hardfault.
+
+    .size tock_reset_handler, . - tock_reset_handler
     .popsection
             ",
             initialize_ram = sym $crate::initialize_ram,
             entry_fn = sym $entry_fn,
         );
+
+        // Create a helper function to get the address of the vector table.
 
         /// Start of this kernel's vector table (the two entries above, then the
         /// chip's exception and IRQ entries), for setting VTOR.
@@ -122,9 +142,9 @@ _tock_cortexm_reset_handler:
             unsafe extern "C" {
                 /// Defined by the `global_asm!` above. Only its address is
                 /// used.
-                static _tock_cortexm_vector_table: [u32; 2];
+                static cortexm_vector_table: [u32; 2];
             }
-            (&raw const _tock_cortexm_vector_table).cast()
+            (&raw const cortexm_vector_table).cast()
         }
 
         #[cfg(not(all(target_arch = "arm", target_os = "none")))]
