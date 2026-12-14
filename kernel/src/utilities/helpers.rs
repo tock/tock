@@ -511,7 +511,9 @@ macro_rules! __claim_linker_region_mut {
 /// the allocation through that pointer, as cells, for the rest of the
 /// program, like a foreign `static` with interior mutability. We model
 /// accesses from outside Rust, such as by a flash controller, as opaque code
-/// given a pointer derived from those cells.
+/// given a pointer derived from those cells. The allocation is mutable even
+/// if the CPU cannot store to it: a flash controller, for example, can still
+/// change its contents.
 ///
 /// Bytes written before the program started, such as data placed by the
 /// linker or applications written to flash, are initialized; other bytes are
@@ -652,4 +654,115 @@ pub fn crc32_posix(b: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(test)]
+mod miri_tests {
+    use core::cell::UnsafeCell;
+    use core::mem::MaybeUninit;
+
+    const LEN: usize = 16;
+
+    /// Stand-in for a flash region: a foreign static with interior
+    /// mutability, as `claim_linker_region!` models it.
+    struct Flash([UnsafeCell<MaybeUninit<u8>>; LEN]);
+
+    // SAFETY: A Rust `static` must be `Sync`, unlike the foreign static it
+    // stands in for. Only `claim_shared_permits_writes_through_cells` accesses
+    // `FLASH`, from one thread.
+    unsafe impl Sync for Flash {}
+
+    static FLASH: Flash = Flash([const { UnsafeCell::new(MaybeUninit::new(0)) }; LEN]);
+
+    /// Stand-in for a RAM region, as `claim_linker_region_mut!` models it.
+    static mut RAM: [MaybeUninit<u8>; LEN] = [MaybeUninit::new(0); LEN];
+
+    // Stand-ins for an architecture bounds macro. The `asm!` in a real bounds
+    // macro is modeled as opaque code returning a pointer to the allocation
+    // that the linker created for the symbol pair; here, that allocation is a
+    // static. There is one macro per region, and each ignores the symbol names.
+
+    macro_rules! flash_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw const FLASH.0).cast_mut().cast::<u8>();
+            (start, start.addr() + LEN)
+        }};
+    }
+
+    macro_rules! ram_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw mut RAM).cast::<u8>();
+            (start, start.addr() + LEN)
+        }};
+    }
+
+    macro_rules! null_bounds {
+        ($start_sym:literal, $end_sym:literal) => {
+            (core::ptr::null_mut::<u8>(), 0_usize)
+        };
+    }
+
+    macro_rules! inverted_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw const FLASH.0).cast_mut().cast::<u8>();
+            (start, start.addr() - 1)
+        }};
+    }
+
+    macro_rules! too_long_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw const FLASH.0).cast_mut().cast::<u8>();
+            (start, usize::MAX)
+        }};
+    }
+
+    #[test]
+    fn claim_shared_permits_writes_through_cells() {
+        // SAFETY: Only this test claims `FLASH`, which is readable, and it is
+        // accessed only through the returned cells.
+        let cells =
+            unsafe { super::claim_linker_region!("_sflash", "_eflash", flash_bounds) }.unwrap();
+        assert_eq!(cells.len(), LEN);
+
+        // Simulate a flash controller writing through a pointer derived from
+        // the cells, as the model permits.
+        let ptr = cells.as_ptr().cast_mut().cast::<u8>();
+        // SAFETY: `ptr` is derived from the cells, and `3 < LEN`.
+        unsafe { ptr.add(3).write_volatile(0xAA) };
+
+        // SAFETY: Every byte of `FLASH` is initialized, and nothing writes the
+        // cells while they are read.
+        unsafe {
+            assert_eq!(cells[3].get().read().assume_init(), 0xAA);
+            assert_eq!(cells[2].get().read().assume_init(), 0);
+        }
+    }
+
+    #[test]
+    fn claim_mut_permits_rust_writes() {
+        // SAFETY: Only this test claims `RAM`, which is readable and writable,
+        // and it is accessed only through the returned slice.
+        let ram = unsafe { super::claim_linker_region_mut!("_sram", "_eram", ram_bounds) }.unwrap();
+        assert_eq!(ram.len(), LEN);
+
+        ram[5] = MaybeUninit::new(0x55);
+        // SAFETY: Every byte of `RAM` is initialized.
+        unsafe {
+            assert_eq!(ram[5].assume_init(), 0x55);
+            assert_eq!(ram[4].assume_init(), 0);
+        }
+    }
+
+    #[test]
+    fn claim_rejects_invalid_regions() {
+        // SAFETY: These regions are rejected before any slice is created.
+        unsafe {
+            assert!(super::claim_linker_region!("_snull", "_enull", null_bounds).is_none());
+            assert!(super::claim_linker_region_mut!("_snull", "_enull", null_bounds).is_none());
+            assert!(
+                super::claim_linker_region!("_sinverted", "_einverted", inverted_bounds).is_none()
+            );
+            assert!(super::claim_linker_region!("_slong", "_elong", too_long_bounds).is_none());
+        }
+    }
 }
