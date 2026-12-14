@@ -92,7 +92,7 @@ unsafe extern "C" fn main() -> ! {
     // `get_vector_table_ptr()` from `tock_entry!()` returns the start of this
     // kernel's complete vector table.
     unsafe {
-        cortexm4::entry::initialize_vector_table(get_vector_table_ptr());
+        cortexm4::scb::set_vector_table_offset(get_vector_table_ptr());
     }
 
     let (board_kernel, base_platform, chip, default_peripherals, mux_alarm) =

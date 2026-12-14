@@ -2,72 +2,50 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//! Kernel entry point and the head of the Cortex-M vector table.
+//! Set the kernel entry point and the head of the Cortex-M vector table.
 //!
 //! The first two words of the Cortex-M vector table are the initial stack
 //! pointer and the reset handler. The reset handler must eventually call the
 //! board's kernel entry function, so these two entries are generated in the
 //! board crate by [`tock_entry!`](crate::tock_entry). The chip crate provides
-//! the rest of the vector table (exceptions starting at NMI, then the IRQs).
-//!
-//! The board passes its entry function to the macro by Rust path, and the
-//! reset handler refers to it with `sym`, so the function can have any name
-//! and does not need `#[no_mangle]`. The macro also checks the function's
-//! type: one with the wrong ABI, or one that can return, does not compile.
+//! the rest of the vector table.
 
-/// Define the board's kernel entry point.
+/// Define the board's kernel entry point and create the first two vector table
+/// entries.
 ///
-/// `tock_entry!(path::to::entry_fn)` generates, in a single `global_asm!`
-/// block:
+/// This macro allows boards to define their `main()` function, and then creates
+/// the assembly block needed to call that main function. It enforces the type
+/// signature on main and avoids unnecessary global symbols and `no_mangle` use.
 ///
-/// - The first two vector table entries (initial stack pointer and reset
-///   handler), in the `.vectors.entry` section, which the Tock linker script
-///   puts first in flash. Their address is the label
-///   `cortexm_vector_table`.
-/// - The reset handler, `tock_reset_handler`, which initializes RAM
-///   and then calls `entry_fn`.
+/// # Output
 ///
-/// It also generates, in the board crate, `fn get_vector_table_ptr() -> *const
-/// ()`, which returns the start of the vector table. A board that should set
-/// VTOR (for example because it may be started by a bootloader) passes this to
-/// [`initialize_vector_table()`](crate::entry::initialize_vector_table) at the
-/// start of `entry_fn`.
+/// This macro essentially creates the following code. However, it does so with
+/// `global_asm!()` to avoid unsafe Rust constructs (like `no_mangle`) that have
+/// difficult-to-discharge safety requirements.
 ///
-/// `entry_fn` can have any name (boards conventionally use `main`) and must
-/// have the type `unsafe extern "C" fn() -> !`. The macro checks this. The
-/// function is referenced by path, not by symbol name, so it does not need
-/// `#[no_mangle]`.
+/// ```rust,ignore
+/// #[cfg_attr(link_section = ".vectors.entry")]
+/// pub static VECTORS: [unsafe extern "C" fn(); 2] = [
+///     initial_stack_pointer, // Initial Stack Pointer
+///     tock_reset_handler,    // Reset Handler
+/// ];
 ///
-/// The chip crate must then provide only the remaining vector table entries
-/// (NMI onwards).
+/// fn tock_reset_handler(main: fn() -> !) -> ! {
+///     cortex_m::initialize_ram();
+///     main()
+/// }
 ///
-/// Use this macro exactly once per kernel binary. A second use is a link
-/// error (duplicate symbol).
-///
-/// The board's linker script should set the ELF entry point to the generated
-/// reset handler, before including `tock_kernel_layout.ld`:
-///
-/// ```text
-/// ENTRY(tock_reset_handler)
+/// // Helper function to get the address of the vector table.
+/// fn get_vector_table_ptr() -> *const () {
+///     (&raw const VECTORS).cast()
+/// }
 /// ```
 ///
-/// rust-lld uses the first `ENTRY()` it sees, so this overrides the one in
-/// `tock_kernel_layout.ld`, which names `initialize_ram_jump_to_main` (and
-/// would otherwise pull in that function and its `bl main`).
+/// # Usage
 ///
-/// # Global symbols
-///
-/// The assembly defines two global labels, the only names this macro adds to
-/// the binary's symbol table:
-///
-/// - `cortexm_vector_table`: read only by the generated
-///   `get_vector_table_ptr()`. It is global so the Rust reference to it
-///   resolves at link time, but nothing outside this macro's expansion uses
-///   it.
-/// - `tock_reset_handler`: named by the board's `ENTRY()`.
-///
-/// It also refers to `_estack`, the initial stack pointer, which the Tock
-/// linker script defines.
+/// ```rust,ignore
+/// cortexm::tock_entry!(main);
+/// ```
 #[macro_export]
 macro_rules! tock_entry {
     ($entry_fn:path) => {
@@ -75,19 +53,21 @@ macro_rules! tock_entry {
         // fail to compile.
         const _: unsafe extern "C" fn() -> ! = $entry_fn;
 
-        // ### Safety
-        //
-        // The reset handler runs first after reset, with the stack pointer the
-        // hardware loaded from the first vector table entry. It does not read
-        // any other register. `initialize_ram` only uses `r0`-`r3` and returns
-        // with `bx lr`. The entry function is checked above to have the C ABI
-        // and the `!` return type, so it never returns; `udf` faults instead
-        // of falling through into whatever follows in flash if that check is
-        // ever bypassed.
-        //
-        // `.type %function` and `.thumb_func` mark the reset handler as a
-        // Thumb function, so the linker sets bit 0 of its address in the
-        // vector table, as the Cortex-M requires.
+        // SAFETY: This complies with the asm safety requirements:
+        // - INPUTS: No registers are used as inputs.
+        // - OUTPUTS: This does not directly write any registers. All registers
+        //   set by called functions will be restored by those functions.
+        // - Options set:
+        //   - noreturn: This will not fall through: main() does not return,
+        //     and worst case the `udf` instruction will hardfault.
+        // - Options not set:
+        //   - nomem: Function calls will use memory.
+        //   - nostack: Function calls will use the stack.
+        //   - preserves_flags: Function calls will likely set flags.
+        //   - pure: Function calls will likely have side effects.
+        //   - readonly: Function calls will write memory
+        //   - att_syntax: not on arm
+        //   - raw: not required
         #[cfg(all(target_arch = "arm", target_os = "none"))]
         ::core::arch::global_asm!(
             "
@@ -131,6 +111,7 @@ tock_reset_handler:
             ",
             initialize_ram = sym $crate::initialize_ram,
             entry_fn = sym $entry_fn,
+            options(noreturn),
         );
 
         // Create a helper function to get the address of the vector table.
@@ -139,6 +120,8 @@ tock_reset_handler:
         /// chip's exception and IRQ entries), for setting VTOR.
         #[cfg(all(target_arch = "arm", target_os = "none"))]
         fn get_vector_table_ptr() -> *const () {
+            // SAFETY: The `global_asm!()` block in this macro defines this
+            // symbol with this type.
             unsafe extern "C" {
                 /// Defined by the `global_asm!` above. Only its address is
                 /// used.
@@ -152,37 +135,4 @@ tock_reset_handler:
             unimplemented!()
         }
     };
-}
-
-/// Explicitly tell the core where Tock's vector table is located, by setting
-/// VTOR.
-///
-/// If Tock is the only thing on the chip then this is effectively a no-op. If,
-/// however, there is a bootloader present then we want to ensure that the
-/// vector table is set correctly for Tock. The bootloader _may_ set this for
-/// us, but it may not so that any errors early in the Tock boot process trap
-/// back to the bootloader. Only the board knows whether a bootloader may be
-/// present, so the board calls this, early in its entry function:
-///
-/// ```rust,ignore
-/// unsafe { cortexm4::entry::initialize_vector_table(get_vector_table_ptr()) };
-/// ```
-///
-/// Only for cores that implement VTOR (all ARMv7-M and ARMv8-M cores; it is
-/// optional on ARMv6-M).
-///
-/// # Safety
-///
-/// `vector_table` must be the start of this kernel's complete vector table:
-/// the value returned by the `get_vector_table_ptr()` that
-/// [`tock_entry!`](crate::tock_entry) generates. From then on, the core
-/// dispatches every exception and interrupt through that table.
-pub unsafe fn initialize_vector_table(vector_table: *const ()) {
-    // ### Safety
-    //
-    // The caller guarantees `vector_table` is the start of a complete, valid
-    // vector table.
-    unsafe {
-        crate::scb::set_vector_table_offset(vector_table);
-    }
 }
