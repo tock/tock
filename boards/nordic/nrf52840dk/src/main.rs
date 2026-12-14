@@ -83,6 +83,18 @@ cortexm4::tock_entry!(main);
 ///
 /// Only called once, by the reset handler that `tock_entry!()` generates.
 unsafe extern "C" fn main() -> ! {
+    // The nRF52840DK may be started by a bootloader that points VTOR at its
+    // own vector table, so point it at Tock's before anything can fault or
+    // interrupts are enabled.
+    //
+    // ### Safety
+    //
+    // `get_vector_table_ptr()` from `tock_entry!()` returns the start of this
+    // kernel's complete vector table.
+    unsafe {
+        cortexm4::entry::initialize_vector_table(get_vector_table_ptr());
+    }
+
     let (board_kernel, base_platform, chip, default_peripherals, mux_alarm) =
         nrf52840dk_lib::start();
 

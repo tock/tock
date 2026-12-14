@@ -22,10 +22,16 @@
 ///
 /// - The first two vector table entries (initial stack pointer and reset
 ///   handler), in the `.vectors.entry` section, which the Tock linker script
-///   puts first in flash. Their address is the global label
+///   puts first in flash. Their address is the label
 ///   `_tock_cortexm_vector_table`.
 /// - The reset handler, `_tock_cortexm_reset_handler`, which initializes RAM
 ///   and then calls `entry_fn`.
+///
+/// It also generates, in the board crate, `fn get_vector_table_ptr() -> *const
+/// ()`, which returns the start of the vector table. A board that should set
+/// VTOR (for example because it may be started by a bootloader) passes this to
+/// [`initialize_vector_table()`](crate::entry::initialize_vector_table) at the
+/// start of `entry_fn`.
 ///
 /// `entry_fn` can have any name (boards conventionally use `main`) and must
 /// have the type `unsafe extern "C" fn() -> !`. The macro checks this. The
@@ -33,8 +39,7 @@
 /// `#[no_mangle]`.
 ///
 /// The chip crate must then provide only the remaining vector table entries
-/// (NMI onwards), and must use
-/// [`vector_table_start()`](crate::entry::vector_table_start) if it sets VTOR.
+/// (NMI onwards).
 ///
 /// Use this macro exactly once per kernel binary. A second use is a link
 /// error (duplicate symbol).
@@ -55,8 +60,10 @@
 /// The assembly defines two global labels, the only names this macro adds to
 /// the binary's symbol table:
 ///
-/// - `_tock_cortexm_vector_table`: read by
-///   [`vector_table_start()`](crate::entry::vector_table_start).
+/// - `_tock_cortexm_vector_table`: read only by the generated
+///   `get_vector_table_ptr()`. It is global so the Rust reference to it
+///   resolves at link time, but nothing outside this macro's expansion uses
+///   it.
 /// - `_tock_cortexm_reset_handler`: named by the board's `ENTRY()`.
 ///
 /// It also refers to `_estack`, the initial stack pointer, which the Tock
@@ -107,28 +114,55 @@ _tock_cortexm_reset_handler:
             initialize_ram = sym $crate::initialize_ram,
             entry_fn = sym $entry_fn,
         );
+
+        /// Start of this kernel's vector table (the two entries above, then the
+        /// chip's exception and IRQ entries), for setting VTOR.
+        #[cfg(all(target_arch = "arm", target_os = "none"))]
+        fn get_vector_table_ptr() -> *const () {
+            unsafe extern "C" {
+                /// Defined by the `global_asm!` above. Only its address is
+                /// used.
+                static _tock_cortexm_vector_table: [u32; 2];
+            }
+            (&raw const _tock_cortexm_vector_table).cast()
+        }
+
+        #[cfg(not(all(target_arch = "arm", target_os = "none")))]
+        fn get_vector_table_ptr() -> *const () {
+            unimplemented!()
+        }
     };
 }
 
-#[cfg(all(target_arch = "arm", target_os = "none"))]
-unsafe extern "C" {
-    /// The global label [`tock_entry!`](crate::tock_entry) defines at the
-    /// start of the vector table. Only its address is used.
-    static _tock_cortexm_vector_table: [u32; 2];
-}
-
-/// Address of the start of the vector table, for setting VTOR.
+/// Explicitly tell the core where Tock's vector table is located, by setting
+/// VTOR.
 ///
-/// The board must use [`tock_entry!`](crate::tock_entry). If it does not, a
-/// binary that calls this fails to link (undefined
-/// `_tock_cortexm_vector_table`), instead of silently producing a vector table
-/// with the first two entries missing.
-#[cfg(all(target_arch = "arm", target_os = "none"))]
-pub fn vector_table_start() -> *const () {
-    (&raw const _tock_cortexm_vector_table).cast()
-}
-
-#[cfg(not(all(target_arch = "arm", target_os = "none")))]
-pub fn vector_table_start() -> *const () {
-    unimplemented!()
+/// If Tock is the only thing on the chip then this is effectively a no-op. If,
+/// however, there is a bootloader present then we want to ensure that the
+/// vector table is set correctly for Tock. The bootloader _may_ set this for
+/// us, but it may not so that any errors early in the Tock boot process trap
+/// back to the bootloader. Only the board knows whether a bootloader may be
+/// present, so the board calls this, early in its entry function:
+///
+/// ```rust,ignore
+/// unsafe { cortexm4::entry::initialize_vector_table(get_vector_table_ptr()) };
+/// ```
+///
+/// Only for cores that implement VTOR (all ARMv7-M and ARMv8-M cores; it is
+/// optional on ARMv6-M).
+///
+/// # Safety
+///
+/// `vector_table` must be the start of this kernel's complete vector table:
+/// the value returned by the `get_vector_table_ptr()` that
+/// [`tock_entry!`](crate::tock_entry) generates. From then on, the core
+/// dispatches every exception and interrupt through that table.
+pub unsafe fn initialize_vector_table(vector_table: *const ()) {
+    // ### Safety
+    //
+    // The caller guarantees `vector_table` is the start of a complete, valid
+    // vector table.
+    unsafe {
+        crate::scb::set_vector_table_offset(vector_table);
+    }
 }

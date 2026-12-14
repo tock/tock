@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2022.
 
-use cortexm4f::{CortexM4F, CortexMVariant, entry, scb, unhandled_interrupt};
+use cortexm4f::{CortexM4F, CortexMVariant, unhandled_interrupt};
 
 /*
  * Adapted from crt1.c which was relicensed by the original author from
@@ -145,24 +145,4 @@ pub(crate) unsafe fn fix_errata() {
         0x40000ee4i32 as *mut u32,
         core::ptr::read_volatile(0x10000258i32 as *mut u32) & 0x4fu32,
     );
-}
-
-/// Explicitly tell the core where Tock's vector table is located.
-///
-/// If Tock is the
-/// only thing on the chip then this is effectively a no-op. If, however, there is
-/// a bootloader present then we want to ensure that the vector table is set
-/// correctly for Tock. The bootloader _may_ set this for us, but it may not
-/// so that any errors early in the Tock boot process trap back to the bootloader.
-/// To be safe we unconditionally set the vector table.
-pub(crate) fn initialize_vector_table() {
-    // # Safety
-    //
-    // The vector table must setup function pointers for the thumb core
-    // correctly. The table starts with the two entries from the board's
-    // `tock_entry!()`, followed by `BASE_VECTORS` and `IRQS`, all of the
-    // correct data type, so this is safe.
-    unsafe {
-        scb::set_vector_table_offset(entry::vector_table_start());
-    }
 }
