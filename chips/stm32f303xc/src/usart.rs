@@ -20,7 +20,7 @@ use crate::rcc;
 
 register_structs! {
     /// Universal synchronous asynchronous receiver transmitter
-    pub UsartRegisters {
+    UsartRegisters {
         /// Control register 1
         (0x000 => cr1: ReadWrite<u32, CR1::Register>),
         /// Control register 2
@@ -276,11 +276,11 @@ register_bitfields![u32,
     ]
 ];
 
-pub const USART1_BASE: StaticRef<UsartRegisters> =
+const USART1_BASE: StaticRef<UsartRegisters> =
     unsafe { StaticRef::new(0x40013800 as *const UsartRegisters) };
-pub const USART2_BASE: StaticRef<UsartRegisters> =
+const USART2_BASE: StaticRef<UsartRegisters> =
     unsafe { StaticRef::new(0x40004400 as *const UsartRegisters) };
-pub const USART3_BASE: StaticRef<UsartRegisters> =
+const USART3_BASE: StaticRef<UsartRegisters> =
     unsafe { StaticRef::new(0x40004800 as *const UsartRegisters) };
 
 #[allow(non_camel_case_types)]
@@ -708,13 +708,48 @@ impl core::fmt::Write for UsartPanicWriter {
 /// supports; there is no `params` to pass in, since that is the only
 /// configuration it ever supports.
 pub struct UsartPanicWriterConfig<'a> {
-    pub registers: StaticRef<UsartRegisters>,
+    registers: StaticRef<UsartRegisters>,
     /// The USART's peripheral clock.
     ///
     /// The panic writer enables this itself, so that it can configure and use
     /// the USART even if the kernel never clocked it (e.g. the panic happened
     /// before the console was set up).
-    pub clock: rcc::PeripheralClock<'a>,
+    clock: rcc::PeripheralClock<'a>,
+}
+
+impl<'a> UsartPanicWriterConfig<'a> {
+    /// Panic writer configuration for USART1.
+    pub const fn new_usart1(rcc: &'a rcc::Rcc) -> Self {
+        Self {
+            registers: USART1_BASE,
+            clock: rcc::PeripheralClock::new(
+                rcc::PeripheralClockType::APB2(rcc::PCLK2::USART1),
+                rcc,
+            ),
+        }
+    }
+
+    /// Panic writer configuration for USART2.
+    pub const fn new_usart2(rcc: &'a rcc::Rcc) -> Self {
+        Self {
+            registers: USART2_BASE,
+            clock: rcc::PeripheralClock::new(
+                rcc::PeripheralClockType::APB1(rcc::PCLK1::USART2),
+                rcc,
+            ),
+        }
+    }
+
+    /// Panic writer configuration for USART3.
+    pub const fn new_usart3(rcc: &'a rcc::Rcc) -> Self {
+        Self {
+            registers: USART3_BASE,
+            clock: rcc::PeripheralClock::new(
+                rcc::PeripheralClockType::APB1(rcc::PCLK1::USART3),
+                rcc,
+            ),
+        }
+    }
 }
 
 impl<'a> PanicWriter for Usart<'a> {

@@ -6,14 +6,9 @@ use core::panic::PanicInfo;
 
 use kernel::debug;
 use kernel::hil::led;
-use kernel::utilities::StaticRef;
 
 use stm32f303xc::gpio::PinId;
-use stm32f303xc::rcc::{PCLK2, PeripheralClock, PeripheralClockType};
-use stm32f303xc::usart::{USART1_BASE, Usart, UsartPanicWriterConfig, UsartRegisters};
-
-/// The USART the panic handler writes to, which is the one the console uses.
-const PANIC_USART: StaticRef<UsartRegisters> = USART1_BASE;
+use stm32f303xc::usart::{Usart, UsartPanicWriterConfig};
 
 /// Panic handler.
 #[panic_handler]
@@ -34,10 +29,7 @@ pub fn panic_fmt(info: &PanicInfo) -> ! {
     // differently.
     debug::panic::<_, Usart<'_>, _, _>(
         &mut [led],
-        UsartPanicWriterConfig {
-            registers: PANIC_USART,
-            clock: PeripheralClock::new(PeripheralClockType::APB2(PCLK2::USART1), &rcc),
-        },
+        UsartPanicWriterConfig::new_usart1(&rcc),
         info,
         &cortexm4::support::nop,
         crate::PANIC_RESOURCES.get(),
