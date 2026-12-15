@@ -57,7 +57,7 @@
 //!
 //! ## Example HIL Structure
 //!
-//! ```
+//! ```ignore
 //! trait Foo {
 //!     fn set_client(&self, client: &'static dyn CryptoClient);
 //!
@@ -77,4 +77,51 @@
 //! }
 //! ```
 
+use crate::processbuffer::ReadableProcessByte;
+
 pub mod digest;
+
+/// A byte that can be read by value from kernel or process memory.
+///
+/// Lets the same code take input from a kernel buffer (`[u8]`) or a
+/// process buffer (`[ReadableProcessByte]`), which cannot be viewed as a
+/// `&[u8]`.
+pub trait ReadByte {
+    /// Return the current value of this byte.
+    fn read_byte(&self) -> u8;
+
+    /// Copy bytes from the start of `src` to the start of `dst`.
+    ///
+    /// Copies as many bytes as fit in the shorter slice. Any remaining bytes
+    /// in `dst` are left unchanged.
+    #[inline]
+    fn copy_into(src: &[Self], dst: &mut [u8])
+    where
+        Self: Sized,
+    {
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d = s.read_byte();
+        }
+    }
+}
+
+impl ReadByte for u8 {
+    #[inline(always)]
+    fn read_byte(&self) -> u8 {
+        *self
+    }
+
+    // Plain bytes can be copied in bulk instead of one at a time.
+    #[inline]
+    fn copy_into(src: &[u8], dst: &mut [u8]) {
+        let n = src.len().min(dst.len());
+        dst[..n].copy_from_slice(&src[..n]);
+    }
+}
+
+impl ReadByte for ReadableProcessByte {
+    #[inline(always)]
+    fn read_byte(&self) -> u8 {
+        self.get()
+    }
+}
