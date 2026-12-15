@@ -7,16 +7,11 @@ use core::panic::PanicInfo;
 use kernel::debug;
 use kernel::hil::led;
 use kernel::hil::uart;
-use kernel::utilities::StaticRef;
 
 use stm32f429zi::chip_specs::Stm32f429Specs;
-use stm32f429zi::clocks::phclk::{PCLK2, PeripheralClock, PeripheralClockType};
 use stm32f429zi::dma::Dma2;
 use stm32f429zi::gpio::PinId;
-use stm32f429zi::usart::{USART1_BASE, Usart, UsartPanicWriterConfig, UsartRegisters};
-
-/// The USART the panic handler writes to, which is the one the console uses.
-const PANIC_USART: StaticRef<UsartRegisters> = USART1_BASE;
+use stm32f429zi::usart::{Usart, UsartPanicWriterConfig};
 
 /// Panic handler.
 #[panic_handler]
@@ -35,17 +30,16 @@ pub fn panic_fmt(info: &PanicInfo) -> ! {
 
     debug::panic::<_, Usart<'_, Dma2<'_>>, _, _>(
         &mut [led],
-        UsartPanicWriterConfig {
-            registers: PANIC_USART,
-            clock: PeripheralClock::new(PeripheralClockType::APB2(PCLK2::USART1), &clocks),
-            params: uart::Parameters {
+        UsartPanicWriterConfig::new_usart1(
+            &clocks,
+            uart::Parameters {
                 baud_rate: 115200,
                 stop_bits: uart::StopBits::One,
                 parity: uart::Parity::None,
                 hw_flow_control: false,
                 width: uart::Width::Eight,
             },
-        },
+        ),
         info,
         &cortexm4::support::nop,
         crate::PANIC_RESOURCES.get(),

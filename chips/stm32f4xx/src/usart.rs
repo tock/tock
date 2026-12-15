@@ -831,6 +831,44 @@ pub struct UsartPanicWriterConfig<'a> {
     pub params: hil::uart::Parameters,
 }
 
+impl<'a> UsartPanicWriterConfig<'a> {
+    /// Panic writer configuration for USART1.
+    pub const fn new_usart1(clocks: &'a dyn Stm32f4Clocks, params: hil::uart::Parameters) -> Self {
+        Self {
+            registers: USART1_BASE,
+            clock: phclk::PeripheralClock::new(
+                phclk::PeripheralClockType::APB2(phclk::PCLK2::USART1),
+                clocks,
+            ),
+            params,
+        }
+    }
+
+    /// Panic writer configuration for USART2.
+    pub const fn new_usart2(clocks: &'a dyn Stm32f4Clocks, params: hil::uart::Parameters) -> Self {
+        Self {
+            registers: USART2_BASE,
+            clock: phclk::PeripheralClock::new(
+                phclk::PeripheralClockType::APB1(phclk::PCLK1::USART2),
+                clocks,
+            ),
+            params,
+        }
+    }
+
+    /// Panic writer configuration for USART3.
+    pub const fn new_usart3(clocks: &'a dyn Stm32f4Clocks, params: hil::uart::Parameters) -> Self {
+        Self {
+            registers: USART3_BASE,
+            clock: phclk::PeripheralClock::new(
+                phclk::PeripheralClockType::APB1(phclk::PCLK1::USART3),
+                clocks,
+            ),
+            params,
+        }
+    }
+}
+
 impl<'a, DMA: dma::StreamServer<'a>> PanicWriter for Usart<'a, DMA> {
     type Config = UsartPanicWriterConfig<'a>;
 
