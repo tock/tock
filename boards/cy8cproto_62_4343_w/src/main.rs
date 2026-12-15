@@ -46,7 +46,7 @@ static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterI
     SingleThreadValue::new();
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<8_000_000>>;
+type SchedulerTimerInUse = cortexm0p::systick::SysTick<cortexm0p::systick::FixedMhz<8>>;
 
 /// Supported drivers by the platform
 pub struct Cy8cproto0624343w {
@@ -335,7 +335,7 @@ pub unsafe fn main() {
         button,
         gpio,
         // Currently, the CPU runs at 8MHz, that being the frequency of the IMO.
-        systick: cortexm0p::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm0p::systick::SysTick::new_fixed_mhz(),
     };
 
     PANIC_RESOURCES.get().map(|resources| {

@@ -46,9 +46,8 @@ const NUM_PROCS: usize = 4;
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<
-    cortexm4::systick::FixedHz<{ (MSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
->;
+type SchedulerTimerInUse =
+    cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<{ MSI_FREQUENCY_MHZ as u32 }>>;
 
 /// Resources for when a board panics used by io.rs.
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
@@ -456,7 +455,7 @@ pub unsafe fn main() {
 
     let lora_e5_mini = LoraE5Mini {
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
         console,
         led,
         alarm,

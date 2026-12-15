@@ -3,6 +3,23 @@
 // Copyright Tock Contributors 2022.
 
 //! Cortex-M SysTick Timer
+//!
+//! This module exposes multiple Systick configurations based on a board's or a
+//! kernel configuration's requirements. Supporting variations, like
+//! [`FixedMhz`], enables instruction-level optimizations for converting time in
+//! tics to time in microseconds. Because the Systick is often on the critical
+//! path for system calls (i.e., to determine how much time remains in a
+//! process's timeslice), this level of optimization can have a meaningful
+//! impact on context switch times.
+//!
+//! # Supported Variations
+//!
+//! - [`FixedMhz`]: The Systick is run from a fixed clock at a integer multiple
+//!   of 1 MHz.
+//! - [`FixedKhz`]: The Systick is run from a fixed clock at a integer multiple
+//!   of 1 KHz.
+//! - [`DynamicHz`]: The Systick's clock can be changed while the kernel
+//!   executes.
 
 use core::cell::Cell;
 use kernel::utilities::StaticRef;
@@ -164,36 +181,76 @@ fn runtime_us_to_tics(us: u32, hertz: u32) -> u32 {
     }
 }
 
-/// A SysTick frequency fixed at compile time.
+/// A SysTick frequency fixed at compile time, given in whole MHz.
 ///
-/// `HZ` must be a non-zero multiple of 1 kHz; any other value is a compile
-/// error. With a constant frequency, all microsecond/tic conversions can
-/// compile to just multiplications and shifts.
-pub struct FixedHz<const HZ: u32>;
+/// `MHZ` is the frequency in MHz, e.g. `FixedMhz<64>` for 64 MHz. It must be
+/// non-zero and at most 4,294 (so the frequency in Hz fits in a `u32`); any
+/// other value is a compile error.
+///
+/// Knowing at compile time that that the clock frequency is an integer multiple
+/// of 1 MHz enables instruction-level optimizations.
+pub struct FixedMhz<const MHZ: u32>;
 
-impl<const HZ: u32> FixedHz<HZ> {
-    /// Validate `HZ` is a multiple of 1000, otherwise don't compile.
-    const TICS_PER_MS: u32 = {
+impl<const MHZ: u32> FixedMhz<MHZ> {
+    /// Validate `MHZ`, otherwise don't compile.
+    const TICS_PER_US: u32 = {
         assert!(
-            HZ >= 1000 && HZ % 1000 == 0,
-            "FixedHz frequency must be a non-zero multiple of 1 kHz"
+            MHZ != 0 && MHZ <= u32::MAX / 1_000_000,
+            "FixedMhz frequency must be non-zero and fit in a u32 when in Hz"
         );
-        HZ / 1000
+        MHZ
     };
 }
 
-impl<const HZ: u32> SysTickFrequency for FixedHz<HZ> {
+impl<const MHZ: u32> SysTickFrequency for FixedMhz<MHZ> {
     fn hertz(&self) -> u32 {
-        HZ
+        Self::TICS_PER_US * 1_000_000
     }
 
     fn tics_to_us(&self, tics: u32) -> u32 {
-        // We know we can use the kHz version, which forces 32-bit math.
+        // A whole number of tics per microsecond makes this a single
+        // division by a constant, which rounds down like the other
+        // conversions.
+        tics / Self::TICS_PER_US
+    }
+
+    fn us_to_tics(&self, us: u32) -> u32 {
+        us.saturating_mul(Self::TICS_PER_US)
+    }
+}
+
+/// A SysTick frequency fixed at compile time, given in whole kHz.
+///
+/// `KHZ` is the frequency in kHz, e.g. `FixedKhz<12_288>` for 12.288 MHz. It
+/// must be non-zero and at most 4,294,967 (so the frequency in Hz fits in a
+/// `u32`); any other value is a compile error. Conversions use only 32-bit
+/// multiplications and divisions by constants.
+///
+/// If the frequency is a whole number of MHz, use [`FixedMhz`] instead as its
+/// implementation is more efficient.
+pub struct FixedKhz<const KHZ: u32>;
+
+impl<const KHZ: u32> FixedKhz<KHZ> {
+    /// Validate `KHZ`, otherwise don't compile.
+    const TICS_PER_MS: u32 = {
+        assert!(
+            KHZ != 0 && KHZ <= u32::MAX / 1000,
+            "FixedKhz frequency must be non-zero and fit in a u32 when in Hz"
+        );
+        KHZ
+    };
+}
+
+impl<const KHZ: u32> SysTickFrequency for FixedKhz<KHZ> {
+    fn hertz(&self) -> u32 {
+        Self::TICS_PER_MS * 1000
+    }
+
+    fn tics_to_us(&self, tics: u32) -> u32 {
         tics_to_us_khz(tics, Self::TICS_PER_MS)
     }
 
     fn us_to_tics(&self, us: u32) -> u32 {
-        // We know we can use the kHz version, which forces 32-bit math.
         us_to_tics_khz(us, Self::TICS_PER_MS)
     }
 }
@@ -201,7 +258,8 @@ impl<const HZ: u32> SysTickFrequency for FixedHz<HZ> {
 /// A SysTick frequency set at runtime.
 ///
 /// Use this only if the SysTick clock can change while the kernel runs. If
-/// the frequency is known at compile time, [`FixedHz`] is smaller and faster.
+/// the frequency is known at compile time, [`FixedMhz`] or [`FixedKhz`] is
+/// smaller and faster.
 pub struct DynamicHz {
     hertz: Cell<u32>,
 }
@@ -265,10 +323,33 @@ impl<const EXTERNAL_CLOCK: bool> SysTick<DynamicHz, EXTERNAL_CLOCK> {
     }
 }
 
-impl<const HZ: u32, const EXTERNAL_CLOCK: bool> SysTick<FixedHz<HZ>, EXTERNAL_CLOCK> {
-    /// Initialize the `SysTick` at a frequency fixed at compile time.
-    pub fn new_fixed_frequency() -> Self {
-        Self { frequency: FixedHz }
+// Each frequency source has its own constructor name. If they were all
+// called `new()`, `SysTick::new()` would be ambiguous whenever the type
+// parameters are inferred (e.g. from a struct field's type).
+
+impl<const MHZ: u32, const EXTERNAL_CLOCK: bool> SysTick<FixedMhz<MHZ>, EXTERNAL_CLOCK> {
+    /// Initialize the `SysTick` at a frequency fixed at compile time in whole
+    /// MHz.
+    ///
+    /// The frequency comes from the `SysTick` type, e.g.
+    /// `SysTick<FixedMhz<64>>`.
+    pub fn new_fixed_mhz() -> Self {
+        Self {
+            frequency: FixedMhz,
+        }
+    }
+}
+
+impl<const KHZ: u32, const EXTERNAL_CLOCK: bool> SysTick<FixedKhz<KHZ>, EXTERNAL_CLOCK> {
+    /// Initialize the `SysTick` at a frequency fixed at compile time in whole
+    /// kHz.
+    ///
+    /// The frequency comes from the `SysTick` type, e.g.
+    /// `SysTick<FixedKhz<12_288>>`.
+    pub fn new_fixed_khz() -> Self {
+        Self {
+            frequency: FixedKhz,
+        }
     }
 }
 
@@ -437,34 +518,70 @@ mod tests {
     }
 
     // Frequencies used by in-tree boards, plus the smallest and largest
-    // values `FixedHz` accepts.
+    // values `FixedMhz` accepts.
     #[test]
-    fn fixed_hz_matches_reference() {
-        check_against_reference(&FixedHz::<1_000>);
-        check_against_reference(&FixedHz::<32_000>);
-        check_against_reference(&FixedHz::<1_000_000>);
-        check_against_reference(&FixedHz::<4_000_000>);
-        check_against_reference(&FixedHz::<8_000_000>);
-        check_against_reference(&FixedHz::<12_000_000>);
-        check_against_reference(&FixedHz::<16_000_000>);
-        check_against_reference(&FixedHz::<25_000_000>);
-        check_against_reference(&FixedHz::<48_000_000>);
-        check_against_reference(&FixedHz::<64_000_000>);
-        check_against_reference(&FixedHz::<125_000_000>);
-        check_against_reference(&FixedHz::<792_000_000>);
-        check_against_reference(&FixedHz::<4_294_967_000>);
+    fn fixed_mhz_matches_reference() {
+        check_against_reference(&FixedMhz::<1>);
+        check_against_reference(&FixedMhz::<4>);
+        check_against_reference(&FixedMhz::<8>);
+        check_against_reference(&FixedMhz::<12>);
+        check_against_reference(&FixedMhz::<16>);
+        check_against_reference(&FixedMhz::<25>);
+        check_against_reference(&FixedMhz::<48>);
+        check_against_reference(&FixedMhz::<64>);
+        check_against_reference(&FixedMhz::<125>);
+        check_against_reference(&FixedMhz::<792>);
+        check_against_reference(&FixedMhz::<4_294>);
+    }
+
+    // Frequencies that are whole kHz but not whole MHz, some that are whole
+    // MHz, plus the smallest and largest values `FixedKhz` accepts.
+    #[test]
+    fn fixed_khz_matches_reference() {
+        check_against_reference(&FixedKhz::<1>);
+        check_against_reference(&FixedKhz::<32>);
+        check_against_reference(&FixedKhz::<1_500>);
+        check_against_reference(&FixedKhz::<12_288>);
+        check_against_reference(&FixedKhz::<24_576>);
+        check_against_reference(&FixedKhz::<133_333>);
+        check_against_reference(&FixedKhz::<1_000>);
+        check_against_reference(&FixedKhz::<64_000>);
+        check_against_reference(&FixedKhz::<792_000>);
+        check_against_reference(&FixedKhz::<4_294_967>);
     }
 
     #[test]
-    fn fixed_hz_reports_hertz() {
-        assert_eq!(FixedHz::<64_000_000>.hertz(), 64_000_000);
-        assert_eq!(FixedHz::<64_000_000>::TICS_PER_MS, 64_000);
-        assert_eq!(FixedHz::<1_000>::TICS_PER_MS, 1);
+    fn fixed_khz_and_mhz_agree() {
+        // The two representations of the same frequency give identical
+        // results.
+        fn check<A: SysTickFrequency, B: SysTickFrequency>(a: A, b: B) {
+            assert_eq!(a.hertz(), b.hertz());
+            for tics in tic_values(a.hertz()) {
+                assert_eq!(a.tics_to_us(tics), b.tics_to_us(tics), "tics {tics}");
+            }
+            for us in us_values() {
+                assert_eq!(a.us_to_tics(us), b.us_to_tics(us), "us {us}");
+            }
+        }
+        check(FixedKhz::<1_000>, FixedMhz::<1>);
+        check(FixedKhz::<12_000>, FixedMhz::<12>);
+        check(FixedKhz::<64_000>, FixedMhz::<64>);
+        check(FixedKhz::<792_000>, FixedMhz::<792>);
     }
 
     #[test]
-    fn fixed_hz_known_values() {
-        let f = FixedHz::<64_000_000>;
+    fn fixed_reports_hertz() {
+        assert_eq!(FixedMhz::<64>.hertz(), 64_000_000);
+        assert_eq!(FixedMhz::<64>::TICS_PER_US, 64);
+        assert_eq!(FixedMhz::<4_294>.hertz(), 4_294_000_000);
+        assert_eq!(FixedKhz::<12_288>.hertz(), 12_288_000);
+        assert_eq!(FixedKhz::<12_288>::TICS_PER_MS, 12_288);
+        assert_eq!(FixedKhz::<4_294_967>.hertz(), 4_294_967_000);
+    }
+
+    #[test]
+    fn fixed_mhz_known_values() {
+        let f = FixedMhz::<64>;
         assert_eq!(f.tics_to_us(64), 1);
         assert_eq!(f.tics_to_us(63), 0);
         assert_eq!(f.tics_to_us(64_000), 1000);
@@ -473,14 +590,31 @@ mod tests {
         assert_eq!(f.us_to_tics(10_000), 640_000);
 
         // 12 MHz: 12 tics per microsecond.
-        let f = FixedHz::<12_000_000>;
+        let f = FixedMhz::<12>;
         assert_eq!(f.tics_to_us(11), 0);
         assert_eq!(f.tics_to_us(12), 1);
         assert_eq!(f.tics_to_us(MAX_RELOAD), 1_398_101);
         assert_eq!(f.us_to_tics(1_398_101), 16_777_212);
 
+        // 1 MHz: tics and microseconds are the same.
+        let f = FixedMhz::<1>;
+        assert_eq!(f.tics_to_us(MAX_RELOAD), MAX_RELOAD);
+        assert_eq!(f.us_to_tics(u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn fixed_khz_known_values() {
+        // 12.288 MHz: 12,288 tics per millisecond.
+        let f = FixedKhz::<12_288>;
+        assert_eq!(f.tics_to_us(12_288), 1000);
+        assert_eq!(f.tics_to_us(12), 0);
+        assert_eq!(f.tics_to_us(13), 1);
+        assert_eq!(f.tics_to_us(MAX_RELOAD), 1_365_333);
+        assert_eq!(f.us_to_tics(1000), 12_288);
+        assert_eq!(f.us_to_tics(1), 12);
+
         // 1 kHz: a full 24-bit counter is far longer than u32 microseconds.
-        let f = FixedHz::<1_000>;
+        let f = FixedKhz::<1>;
         assert_eq!(f.tics_to_us(1), 1000);
         assert_eq!(f.tics_to_us(MAX_RELOAD), u32::MAX);
         assert_eq!(f.us_to_tics(999), 0);
@@ -488,26 +622,34 @@ mod tests {
     }
 
     #[test]
-    fn fixed_hz_us_to_tics_saturates() {
+    fn fixed_us_to_tics_saturates() {
         // 4,294,967,295 us at 792 MHz is about 3.4e12 tics.
-        assert_eq!(FixedHz::<792_000_000>.us_to_tics(u32::MAX), u32::MAX);
-        assert_eq!(FixedHz::<4_294_967_000>.us_to_tics(u32::MAX), u32::MAX);
+        assert_eq!(FixedMhz::<792>.us_to_tics(u32::MAX), u32::MAX);
+        assert_eq!(FixedMhz::<4_294>.us_to_tics(u32::MAX), u32::MAX);
+        assert_eq!(FixedKhz::<792_000>.us_to_tics(u32::MAX), u32::MAX);
+        assert_eq!(FixedKhz::<4_294_967>.us_to_tics(u32::MAX), u32::MAX);
+        // The first microsecond count that overflows at 64 MHz.
+        assert_eq!(FixedMhz::<64>.us_to_tics(67_108_863), 4_294_967_232);
+        assert_eq!(FixedMhz::<64>.us_to_tics(67_108_864), u32::MAX);
     }
 
     #[test]
     fn conversions_round_down_and_do_not_grow() {
         // Converting one way and back never returns more than we started
         // with, since both directions round down.
-        let f = FixedHz::<48_000_000>;
-        for tics in tic_values(f.hertz()) {
-            assert!(f.us_to_tics(f.tics_to_us(tics)) <= tics, "tics {tics}");
-        }
-        for us in us_values() {
-            let tics = f.us_to_tics(us);
-            if tics <= MAX_RELOAD {
-                assert!(f.tics_to_us(tics) <= us, "us {us}");
+        fn check<F: SysTickFrequency>(f: F) {
+            for tics in tic_values(f.hertz()) {
+                assert!(f.us_to_tics(f.tics_to_us(tics)) <= tics, "tics {tics}");
+            }
+            for us in us_values() {
+                let tics = f.us_to_tics(us);
+                if tics <= MAX_RELOAD {
+                    assert!(f.tics_to_us(tics) <= us, "us {us}");
+                }
             }
         }
+        check(FixedMhz::<48>);
+        check(FixedKhz::<12_288>);
     }
 
     // Frequencies that are whole kHz take the 32-bit path; the rest take
@@ -575,12 +717,16 @@ mod tests {
 
     #[test]
     fn us_to_reload_clamps_to_24_bits() {
-        let systick: SysTick<FixedHz<64_000_000>> = SysTick::new_fixed_frequency();
+        let systick: SysTick<FixedMhz<64>> = SysTick::new_fixed_mhz();
         assert_eq!(systick.us_to_reload(10_000), 640_000);
         // 262,143 us is the longest timeslice that fits at 64 MHz.
         assert_eq!(systick.us_to_reload(262_143), 16_777_152);
         assert_eq!(systick.us_to_reload(262_144), MAX_RELOAD);
         assert_eq!(systick.us_to_reload(1_000_000), MAX_RELOAD);
+        assert_eq!(systick.us_to_reload(u32::MAX), MAX_RELOAD);
+
+        let systick: SysTick<FixedKhz<12_288>> = SysTick::new_fixed_khz();
+        assert_eq!(systick.us_to_reload(1000), 12_288);
         assert_eq!(systick.us_to_reload(u32::MAX), MAX_RELOAD);
 
         let systick: SysTick<DynamicHz> = SysTick::new_dynamic_frequency(32_768);

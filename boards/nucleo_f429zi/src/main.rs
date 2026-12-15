@@ -58,9 +58,8 @@ type TemperatureDriver = components::temperature::TemperatureComponentType<Tempe
 type RngDriver = components::rng::RngComponentType<stm32f429zi::trng::Trng<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<
-    cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
->;
+type SchedulerTimerInUse =
+    cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<{ HSI_FREQUENCY_MHZ as u32 }>>;
 
 /// Nucleo F429ZI HSE frequency in MHz
 pub const NUCLEO_F429ZI_HSE_FREQUENCY_MHZ: usize = 8;
@@ -716,7 +715,7 @@ unsafe fn start() -> (
         rng,
 
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
         can,
         date_time,
     };

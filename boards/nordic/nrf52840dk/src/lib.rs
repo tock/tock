@@ -220,7 +220,7 @@ pub type Eui64Driver = components::eui64::Eui64ComponentType;
 pub type UdpDriver = components::udp_driver::UDPDriverComponentType;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<64>>;
 
 /// Supported drivers by the platform
 pub struct Platform {
@@ -958,7 +958,7 @@ pub unsafe fn start_no_pconsole() -> (
         spi_controller,
         kv_driver,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
     };
 
     base_peripherals.adc.calibrate();

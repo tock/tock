@@ -47,9 +47,8 @@ const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
 kernel::stack_size! {0x2000}
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<
-    cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
->;
+type SchedulerTimerInUse =
+    cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<{ HSI_FREQUENCY_MHZ as u32 }>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -498,7 +497,7 @@ unsafe fn start() -> (
         alarm,
         gpio,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
     };
 
     debug!("Initialization complete. Entering main loop");

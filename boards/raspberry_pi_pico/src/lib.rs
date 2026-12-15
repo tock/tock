@@ -69,8 +69,7 @@ type TemperatureDriver = components::temperature::TemperatureComponentType<Tempe
 
 pub type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
 
-pub type SchedulerTimerInUse =
-    cortexm0p::systick::SysTick<cortexm0p::systick::FixedHz<125_000_000>>;
+pub type SchedulerTimerInUse = cortexm0p::systick::SysTick<cortexm0p::systick::FixedMhz<125>>;
 
 /// Base drivers for the Raspberry Pi Pico boards
 pub struct Platform {
@@ -628,7 +627,7 @@ pub unsafe fn setup(
         i2c,
         spi_controller,
         date_time,
-        systick: cortexm0p::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm0p::systick::SysTick::new_fixed_mhz(),
         ipc: kernel::ipc::IPC::new(
             board_kernel,
             kernel::ipc::DRIVER_NUM,

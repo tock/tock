@@ -80,7 +80,7 @@ type BME280Sensor = components::bme280::Bme280ComponentType<
 type TemperatureDriver = components::temperature::TemperatureComponentType<BME280Sensor>;
 type HumidityDriver = components::humidity::HumidityComponentType<BME280Sensor>;
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<48>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -434,7 +434,7 @@ unsafe fn setup() -> (
     let scheduler = components::sched::round_robin::RoundRobinComponent::new(processes)
         .finalize(components::round_robin_component_static!(NUM_PROCS));
 
-    let systick = cortexm4::systick::SysTick::new_fixed_frequency();
+    let systick = cortexm4::systick::SysTick::new_fixed_mhz();
 
     let artemis_nano = static_init!(
         RedboardArtemisNano,

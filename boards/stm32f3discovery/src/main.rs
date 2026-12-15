@@ -61,7 +61,7 @@ type L3GD20Sensor = components::l3gd20::L3gd20ComponentType<
 type TemperatureDriver = components::temperature::TemperatureComponentType<L3GD20Sensor>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<8_000_000>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<8>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -857,7 +857,7 @@ unsafe fn start() -> (
 
         scheduler,
         // Systick uses the HSI, which runs at 8MHz
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
         watchdog: &peripherals.watchdog,
     };
 

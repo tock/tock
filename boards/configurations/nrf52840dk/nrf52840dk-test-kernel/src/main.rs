@@ -56,7 +56,7 @@ kernel::stack_size! {0x2000}
 //------------------------------------------------------------------------------
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<64>>;
 
 /// Supported drivers by the platform
 pub struct Platform {
@@ -308,7 +308,7 @@ pub unsafe fn main() {
 
     let platform = Platform {
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
     };
 
     let test_launcher = static_init!(TestLauncher, TestLauncher::new(base_peripherals));

@@ -60,7 +60,7 @@ type LedDriver = components::led::LedsComponentType<Led, 4>;
 type AlarmDriver = components::alarm::AlarmDriverComponentType<nrf52840::rtc::Rtc<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<64000000>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<64>>;
 
 /// Supported drivers by the platform
 pub struct Platform {
@@ -288,7 +288,7 @@ pub unsafe fn start() -> (
         led,
         alarm,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
     };
 
     (

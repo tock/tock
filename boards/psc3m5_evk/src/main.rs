@@ -46,7 +46,7 @@ static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterI
     SingleThreadValue::new();
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<1_000_000>>;
+type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedMhz<1>>;
 
 /// Supported drivers by the platform
 pub struct Psc3Plattform {
@@ -355,7 +355,7 @@ pub unsafe fn start() -> (
         console,
         alarm,
         scheduler,
-        systick: cortexm33::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm33::systick::SysTick::new_fixed_mhz(),
         led,
         button,
         gpio,

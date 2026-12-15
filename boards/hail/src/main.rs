@@ -54,7 +54,7 @@ type HumidityDriver = components::humidity::HumidityComponentType<SI7021Sensor>;
 type RngDriver = components::rng::RngComponentType<sam4l::trng::Trng<'static>>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<48>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -569,7 +569,7 @@ unsafe fn start() -> (
         crc,
         dac,
         scheduler,
-        systick: SchedulerTimerInUse::new_fixed_frequency(),
+        systick: SchedulerTimerInUse::new_fixed_mhz(),
     };
 
     // Setup the UART bus for nRF51 serialization..

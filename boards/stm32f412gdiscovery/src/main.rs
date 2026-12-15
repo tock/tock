@@ -57,9 +57,8 @@ type RngDriver = components::rng::RngComponentType<stm32f412g::trng::Trng<'stati
 type ScreenDriver = components::screen::ScreenComponentType;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<
-    cortexm4::systick::FixedHz<{ (HSI_FREQUENCY_MHZ * 1_000_000) as u32 }>,
->;
+type SchedulerTimerInUse =
+    cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<{ HSI_FREQUENCY_MHZ as u32 }>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -840,7 +839,7 @@ unsafe fn start() -> (
         rng,
 
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
     };
 
     // // Optional kernel tests

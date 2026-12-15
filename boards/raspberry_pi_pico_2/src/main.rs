@@ -80,7 +80,7 @@ static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterI
     SingleThreadValue::new();
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<125_000_000>>;
+type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedMhz<125>>;
 
 /// Supported drivers by the platform
 pub struct RaspberryPiPico2 {
@@ -451,7 +451,7 @@ pub unsafe fn main() {
         gpio,
         led,
         scheduler,
-        systick: cortexm33::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm33::systick::SysTick::new_fixed_mhz(),
     };
 
     kernel::debug!("Initialization complete. Enter main loop");

@@ -56,11 +56,11 @@
 
 use core::num::NonZeroU32;
 
-use cortexm::systick::{FixedHz, SysTick};
+use cortexm::systick::{FixedMhz, SysTick};
 use kernel::platform::scheduler_timer::SchedulerTimer;
 
 /// The SysTick on the MPS2 machines runs from the fixed system clock.
-type InnerSysTick = SysTick<FixedHz<{ qemu_arm_mps2::SYSCLK_FRQ }>>;
+type InnerSysTick = SysTick<FixedMhz<{ qemu_arm_mps2::SYSCLK_FRQ / 1_000_000 }>>;
 
 /// Wraps a [`SysTick`] to work around a QEMU SysTick emulation bug -- see
 /// the module documentation.
@@ -71,7 +71,7 @@ pub struct QemuMps2SysTick {
 impl QemuMps2SysTick {
     pub fn new() -> Self {
         Self {
-            inner: SysTick::new_fixed_frequency(),
+            inner: SysTick::new_fixed_mhz(),
         }
     }
 }

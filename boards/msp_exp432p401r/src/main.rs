@@ -40,7 +40,7 @@ const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
 kernel::stack_size! {0x1000}
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedHz<48_000_000>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<48>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -459,7 +459,7 @@ unsafe fn start() -> (
         ),
         adc,
         scheduler,
-        systick: cortexm4::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
         wdt: &peripherals.wdt,
     };
 

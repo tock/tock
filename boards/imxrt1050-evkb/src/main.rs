@@ -72,7 +72,7 @@ static BOOT_HDR: [u8; 8192] = boot_header::BOOT_HDR;
 kernel::stack_size! {0x2000}
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>;
+type SchedulerTimerInUse = cortexm7::systick::SysTick<cortexm7::systick::FixedMhz<792>>;
 
 // const NUM_LEDS: usize = 1;
 
@@ -499,7 +499,7 @@ unsafe fn start() -> (
         gpio,
 
         scheduler,
-        systick: cortexm7::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm7::systick::SysTick::new_fixed_mhz(),
     };
 
     // Optional kernel tests

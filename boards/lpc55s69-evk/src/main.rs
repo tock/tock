@@ -75,7 +75,7 @@ type ChipHw = Lpc55s69<'static, Lpc55s69DefaultPeripherals<'static>>;
 
 /// Static variables used by io.rs.
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
-type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedHz<12_000_000>>;
+type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedMhz<12>>;
 
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
     SingleThreadValue::new();
@@ -433,7 +433,7 @@ unsafe fn start() -> (
         led,
         rng,
         scheduler,
-        systick: cortexm33::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm33::systick::SysTick::new_fixed_mhz(),
     };
 
     // These symbols are defined in the linker script.

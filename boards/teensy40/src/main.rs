@@ -44,7 +44,7 @@ const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
     capsules_system::process_policies::PanicFaultPolicy {};
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse = cortexm7::systick::SysTick<cortexm7::systick::FixedHz<792_000_000>>;
+type SchedulerTimerInUse = cortexm7::systick::SysTick<cortexm7::systick::FixedMhz<792>>;
 
 /// Teensy 4 platform
 struct Teensy40 {
@@ -351,7 +351,7 @@ unsafe fn start() -> (&'static kernel::Kernel, Teensy40, &'static ChipHw) {
         alarm,
 
         scheduler,
-        systick: cortexm7::systick::SysTick::new_fixed_frequency(),
+        systick: cortexm7::systick::SysTick::new_fixed_mhz(),
     };
 
     //
