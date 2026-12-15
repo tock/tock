@@ -6,14 +6,9 @@ use core::panic::PanicInfo;
 
 use kernel::debug;
 use kernel::hil::led;
-use kernel::utilities::StaticRef;
 use stm32wle5jc::chip_specs::Stm32wle5jcSpecs;
-use stm32wle5jc::clocks::phclk::{PCLK2, PeripheralClock, PeripheralClockType};
 use stm32wle5jc::gpio::PinId;
-use stm32wle5jc::usart::{USART1_BASE, Usart, UsartPanicWriterConfig, UsartRegisters};
-
-/// The USART the panic handler writes to, which is the one the console uses.
-const PANIC_USART: StaticRef<UsartRegisters> = USART1_BASE;
+use stm32wle5jc::usart::{Usart, UsartPanicWriterConfig};
 
 /// Panic handler.
 #[panic_handler]
@@ -55,10 +50,7 @@ pub fn panic_fmt(info: &PanicInfo) -> ! {
     // differently.
     debug::panic::<_, Usart<'_>, _, _>(
         &mut [led],
-        UsartPanicWriterConfig {
-            registers: PANIC_USART,
-            clock: PeripheralClock::new(PeripheralClockType::APB2(PCLK2::USART1), &clocks),
-        },
+        UsartPanicWriterConfig::new_usart1(&clocks),
         info,
         &cortexm4::support::nop,
         crate::PANIC_RESOURCES.get(),
