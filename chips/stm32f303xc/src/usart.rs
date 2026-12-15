@@ -384,16 +384,6 @@ impl<'a> Usart<'a> {
         self.clock.disable();
     }
 
-    /// Whether `params` matches the only UART configuration this driver
-    /// supports.
-    fn supports_params(params: hil::uart::Parameters) -> bool {
-        params.baud_rate == 115200
-            && params.stop_bits == hil::uart::StopBits::One
-            && params.parity == hil::uart::Parity::None
-            && !params.hw_flow_control
-            && params.width == hil::uart::Width::Eight
-    }
-
     /// Bring the USART up with the fixed 115200 8N1 configuration this
     /// driver supports.
     ///
@@ -608,7 +598,12 @@ impl<'a> hil::uart::Transmit<'a> for Usart<'a> {
 
 impl hil::uart::Configure for Usart<'_> {
     fn configure(&self, params: hil::uart::Parameters) -> Result<(), ErrorCode> {
-        if !Self::supports_params(params) {
+        if params.baud_rate != 115200
+            || params.stop_bits != hil::uart::StopBits::One
+            || params.parity != hil::uart::Parity::None
+            || params.hw_flow_control
+            || params.width != hil::uart::Width::Eight
+        {
             panic!(
                 "Currently we only support uart setting of 115200bps 8N1, no hardware flow control"
             );
