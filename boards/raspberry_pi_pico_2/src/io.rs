@@ -14,6 +14,11 @@ use rp2350::uart::{UART0_BASE, Uart, UartPanicWriterConfig};
 /// Default panic handler for the Raspberry Pi Pico 2 board.
 ///
 /// We just use the standard default provided by the debug module in the kernel.
+///
+/// This implementation will override any uart configuration from the main
+/// kernel execution to make sure things are in a sane state for panic printing.
+/// Writing the UART configuration will drop any in-flight messages on this
+/// hardware.
 #[cfg(not(test))]
 #[panic_handler]
 pub fn panic_fmt(pi: &PanicInfo) -> ! {
