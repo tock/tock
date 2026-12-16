@@ -829,20 +829,33 @@ unsafe fn start() -> (
 
     // These symbols are defined in the standard Tock linker script.
     extern "C" {
-        /// Beginning of the ROM region containing app images.
-        static _sapps: u8;
-        /// End of the ROM region containing app images.
-        static _eapps: u8;
         /// Beginning of the RAM region for app memory.
         static mut _sappmem: u8;
         /// End of the RAM region for app memory.
         static _eappmem: u8;
     }
 
-    let app_flash_slice = core::slice::from_raw_parts(
-        core::ptr::addr_of!(_sapps),
-        core::ptr::addr_of!(_eapps) as usize - core::ptr::addr_of!(_sapps) as usize,
-    );
+    // SAFETY: `_sapps` and `_eapps` bound the app flash region in the standard
+    // Tock linker script, and it is readable. Nothing else accesses it except
+    // through these cells, apart from dynamic binary storage and the app flash
+    // driver, as described below.
+    let app_flash_cells = unsafe {
+        kernel::utilities::helpers::claim_linker_region!(
+            "_sapps",
+            "_eapps",
+            cortexm4::support::linker_region_bounds
+        )
+    }
+    .unwrap();
+    // SAFETY: Flash always holds initialized data, and this is the only claim
+    // created from these cells. Nothing else accesses them, apart from dynamic
+    // binary storage and the app flash driver, which write this flash by
+    // address. Nothing yet prevents a write while the kernel borrows the same
+    // flash.
+    // TODO(strict-prov): [flash-hil] Have dynamic binary storage and the app
+    // flash driver write through a claim.
+    let app_flash_token =
+        unsafe { kernel::process_flash::ReadOnlyFlashClaim::new(app_flash_cells) };
     let app_memory_slice = core::slice::from_raw_parts_mut(
         core::ptr::addr_of_mut!(_sappmem),
         core::ptr::addr_of!(_eappmem) as usize - core::ptr::addr_of!(_sappmem) as usize,
@@ -856,7 +869,7 @@ unsafe fn start() -> (
         &FAULT_RESPONSE,
         assigner,
         storage_permissions_policy,
-        app_flash_slice,
+        app_flash_token,
         app_memory_slice,
         create_capability!(capabilities::ProcessManagementCapability),
     )
