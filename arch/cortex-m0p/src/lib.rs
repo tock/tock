@@ -11,6 +11,8 @@ use core::fmt::Write;
 pub mod mpu {
     use kernel::utilities::StaticRef;
 
+    /// The v6m MPU hardcodes the type extension field for regions to 0, so set
+    /// `IMPL_TYPE_EXTENSION` to `false`.
     pub type MPU = cortexm::mpu::MPU<8, 256, false>;
 
     const MPU_BASE_ADDRESS: StaticRef<cortexm::mpu::MpuRegisters> =
