@@ -6,7 +6,7 @@
 name = "control-test"
 version = "0.1.0"
 authors = ["Daniel B. Giffin <dbg@scs.stanford.edu>"]
-edition.workspace = true
+edition = "2024"
 
 [dependencies]
 libusb = { git ="https://github.com/tock/libusb-rs" }

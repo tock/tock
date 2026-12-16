@@ -5,7 +5,7 @@
 [package]
 name = "alert_codes"
 version = "0.1.0"
-authors.workspace = true
-edition.workspace = true
+authors = ["Tock Project Developers <devel@lists.tockos.org>"]
+edition = "2024"
 
 [dependencies]

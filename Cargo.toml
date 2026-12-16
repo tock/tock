@@ -144,8 +144,12 @@ members = [
     "libraries/tock-cells",
     "libraries/tickv",
 ]
-exclude = ["tools/"]
 resolver = "2"
+
+# Tools are individual binary or library crates that should not share a
+# dependency set with the actual Tock kernel codebase, its version, linter
+# configs, or other workspace-global settings:
+exclude = ["tools/"]
 
 [workspace.package]
 version = "0.2.4-dev"
