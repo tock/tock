@@ -101,12 +101,7 @@ static PLATFORM: SingleThreadValue<&'static LoRaThingsPlus> = SingleThreadValue:
 static ALARM: SingleThreadValue<&'static MuxAlarm<'static, apollo3::stimer::STimer<'static>>> =
     SingleThreadValue::new();
 // Test access to sensors
-static BME280: SingleThreadValue<
-    &'static capsules_extra::bme280::Bme280<
-        'static,
-        capsules_core::virtualizers::virtual_i2c::I2CDevice<'static, apollo3::iom::Iom<'static>>,
-    >,
-> = SingleThreadValue::new();
+static BME280: SingleThreadValue<&'static BME280Sensor> = SingleThreadValue::new();
 static CCS811: SingleThreadValue<&'static capsules_extra::ccs811::Ccs811<'static>> =
     SingleThreadValue::new();
 #[cfg(feature = "atecc508a")]
@@ -129,6 +124,10 @@ type DFRobotRainFallType = components::dfrobot_rainfall_sensor::DFRobotRainFallS
     capsules_core::virtualizers::virtual_i2c::I2CDevice<'static, apollo3::iom::Iom<'static>>,
 >;
 type BME280Sensor = components::bme280::Bme280ComponentType<
+    capsules_core::virtualizers::virtual_alarm::VirtualMuxAlarm<
+        'static,
+        apollo3::stimer::STimer<'static>,
+    >,
     capsules_core::virtualizers::virtual_i2c::I2CDevice<'static, apollo3::iom::Iom<'static>>,
 >;
 
@@ -582,8 +581,11 @@ unsafe fn setup() -> (
         components::i2c_mux_component_static!(apollo3::iom::Iom<'static>),
     );
 
-    let bme280 = Bme280Component::new(mux_i2c, 0x77).finalize(
-        components::bme280_component_static!(apollo3::iom::Iom<'static>),
+    let bme280 = Bme280Component::new(mux_i2c, 0x77, mux_alarm).finalize(
+        components::bme280_component_static!(
+            apollo3::stimer::STimer<'static>,
+            apollo3::iom::Iom<'static>,
+        ),
     );
     let temperature = components::temperature::TemperatureComponent::new(
         board_kernel,
