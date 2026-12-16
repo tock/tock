@@ -786,20 +786,32 @@ unsafe fn start() -> (
 
     // These symbols are defined in the standard Tock linker script.
     extern "C" {
-        /// Beginning of the ROM region containing app images.
-        static _sapps: u8;
-        /// End of the ROM region containing app images.
-        static _eapps: u8;
         /// Beginning of the RAM region for app memory.
         static mut _sappmem: u8;
         /// End of the RAM region for app memory.
         static _eappmem: u8;
     }
 
-    let app_flash = core::slice::from_raw_parts(
-        core::ptr::addr_of!(_sapps),
-        core::ptr::addr_of!(_eapps) as usize - core::ptr::addr_of!(_sapps) as usize,
-    );
+    // SAFETY: `_sapps` and `_eapps` bound the app flash region in the standard
+    // Tock linker script, and it is readable. Nothing else accesses it except
+    // through these cells, apart from userspace nonvolatile storage, as
+    // described below.
+    let app_flash_cells = unsafe {
+        kernel::utilities::helpers::claim_linker_region!(
+            "_sapps",
+            "_eapps",
+            cortexm4::support::linker_region_bounds
+        )
+    }
+    .unwrap();
+    // SAFETY: Flash always holds initialized data, and this is the only claim
+    // created from these cells. Nothing else accesses them, apart from
+    // `nonvolatile_storage` above. Its userspace region, `0x60000..0x80000`,
+    // is the second half of app flash, so an app can write flash that holds
+    // other apps while the kernel borrows it.
+    // TODO: Change the flash layout so that app flash and the nonvolatile
+    // storage region do not overlap.
+    let app_flash = unsafe { kernel::process_flash::ReadOnlyFlashClaim::new(app_flash_cells) };
     let app_memory = core::slice::from_raw_parts_mut(
         core::ptr::addr_of_mut!(_sappmem),
         core::ptr::addr_of!(_eappmem) as usize - core::ptr::addr_of!(_sappmem) as usize,
