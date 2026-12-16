@@ -2,324 +2,648 @@ Digest HIL
 ========================================
 
 **TRD:** <br/>
-**Working Group:** Kernel<br/>
+**Working Group:** Cryptography<br/>
 **Type:** Documentary<br/>
 **Status:** Draft <br/>
-**Author:** Alistair Francis, Philip Levis <br/>
+**Author:** TBD <br/>
 **Draft-Created:** June 8, 2022<br/>
-**Draft-Modified:** June 8, 2022<br/>
-**Draft-Version:** 1<br/>
+**Draft-Modified:** December 14, 2026<br/>
+**Draft-Version:** 2<br/>
 **Draft-Discuss:** devel@lists.tockos.org</br>
 
 Abstract
 -------------------------------
 
 This document describes the hardware independent layer interface (HIL)
-for hash functions. A digest is the output of a hash function. It
-describes the Rust traits and other definitions for this service as
-well as the reasoning behind them. This document is in full compliance
-with [TRD1](./trd1-trds.md). The HIL in this document also adheres to
-the rules in the [HIL Design Guide](./trd2-hil-design.md), which
-requires all callbacks to be asynchronous -- even if they could be
-synchronous.
+for computing digests (the outputs of hash functions) in the Tock
+operating system kernel. It describes the Rust traits and other
+definitions for this service, the decisions behind them, the
+alternatives that were considered and rejected, and the questions
+that remain open. This document is in full compliance with
+[TRD1](./trd1-trds.md). The HIL in this document also adheres to the
+rules in the [HIL Design Guide](./trd3-hil-design.md).
+
+Version 1 of this document (2022) described the HIL in
+`kernel::hil::digest`. This version describes its replacement, which
+the Cryptography Working Group decided should fully replace the
+earlier HIL rather than exist alongside it. Section 6.1 summarizes the
+earlier design and what this version keeps from it.
+
+<!-- TODO: link the tracking PR (#5290) and remove this note once the
+new HIL has landed and `kernel::hil::digest` has been removed. -->
 
 
 1 Introduction
 ===============================
 
 A hash function takes a potentially large input and transforms it into
-a fixed-length value. Hash functions have many uses and so there are
-many types of hash functions with different properties (computational
-speed, memory requirements, output distributions). A *digest* is the
-output of a hash function. Generally, hash functions seek to produce
-digest values that are uniformly distributed over their space of
-possible values, "hashing" the input and mixing it up such that the
-distance between the digests from two similar input values seem
-randomly distributed.
+a fixed-length value, its *digest*. *Cryptographic hash functions*,
+such as SHA-256 and SHA-3, are designed to be collision resistant (it
+is difficult to find two messages with the same digest) and pre-image
+resistant (given a digest, it is difficult to find a message that
+produces it) ([Boneh and Shoup](https://toc.cryptobook.us/)). They
+are used to check the integrity of data, for example of process
+images before the kernel runs them, and as building blocks for other
+primitives such as message authentication codes (MACs).
 
-*Cryptographic hash functions* are a class of hash functions which
-have two properties that make them useful for checking the integrity
-of data. First, they have *collision resistance*: it is difficult to find
-two messages, m1 and m2, such that hash(m1) = hash(m2). Second, they
-have *pre-image resistance*, such that given a digest d, it is difficult
-to find a message m such that hash(m) = d. SHA256 and SHA3 are
-example cryptographic hash functions that are commonly used today
-and believed to provide both collision resistance and pre-image
-resistance.[Boneh and Shoup](https://toc.cryptobook.us/).
+Many microcontrollers include a hash accelerator. However, the
+specific algorithms supported varies widely: a survey by the
+cryptography working group found no common set of supported
+algorithms, with most engines supporting two or three. They also
+differ in how data reaches them (a CPU-written FIFO, DMA, or an
+external bus such as I2C, as on the ATECC508A), in whether they must
+know the message length in advance, and in whether they can save and
+restore intermediate state.
 
-*Message authentication codes (MACs)* are a method for providing
-integrity when both the generator and checker share a secret. MACs are
-a distinct integrity mechanism than digests. They provide both
-integrity and authenticity that the message came from a certain sender
-(who holds the secret). Some MACs, such as
-[HMAC](https://en.wikipedia.org/wiki/HMAC), are built on top of hash
-functions.
+This document specifies how a kernel component asks a hardware digest
+engine to compute the digest of a complete message in a single
+operation (*one-shot* digest). It deliberately does **not** yet
+specify:
 
-This document describes Tock's traits and their semantics for
-computing digests in the Tock operating system. These traits can also be
-used for generating HMACs.
+  - incremental (*streaming*) digests,
+  - keyed digests (HMAC) and key handling,
+  - how multiple clients share one digest engine, and
+  - runtime selection among algorithms on multi-mode engines.
+
+Each of these is discussed in Section 7, with what is known and what
+evidence would settle it. They are left open on purpose: the one-shot
+interface has been prototyped and measured, and the others have not.
+
+<!-- TODO this maybe deserves a subsection or doesn't belong... -->
+Following the working group's decision to move software
+implementations of cryptography to userspace libraries and keep the
+kernel focused on hardware-backed services, this HIL is designed
+primarily for hardware digest engines. Nothing prevents a software
+implementation of it.
 
 
-2 Adding Data to a Digest: `DigestData` and `ClientData`
+2 Algorithms as Types: `DigestAlgorithm`
 ===============================
 
-A client adds data to a hash function's input with the `DigestData` trait
-and receives callbacks with the `ClientData` trait.
-
-These traits support both mutable and immutable data. Most HIL traits
-in Tock support only mutable data, because it is assumed the data is 
-in RAM and passing it without the `mut` qualifier in a split-phase
-operation can discard its mutability 
-(see Rule 5 in [TRD2](./trd2-hil-design.md)). Digest supports immutable
-data because many services need to compute digests over large, read-only data
-in flash. One example of this is the kernel's process loader, which needs
-to check that process images are not corrupted. Because digests are 
-computationally inexpensive, copying the data from flash to RAM in order
-to compute a digest is a large overhead. Furthermore, the data input can
-be large (tens or hundreds of kilobytes). Therefore `DigestData` and 
-`ClientData` support both mutable and immutable inputs.
-
-Clients provide input to `DigestData` through the `SubSlice`
-and `SubSliceMut` types. These allow a client to ask a
-digest engine to compute a digest over a subset of their data, e.g. to
-exclude the area where the digest that will be compared against is stored. 
-These types have a source slice and maintain an active range over that slice.
-The digest will be computed only over the active range, rather than the
-entire slice.
+Each hash algorithm is a zero-sized type that implements
+`DigestAlgorithm`. The trait records the algorithm's digest length,
+its block length, and the concrete type of its output.
 
 ```rust
-pub trait DigestData<'a, const L: usize> {
-    fn set_data_client(&'a self, client: &'a dyn ClientData<'a, L>);
-    fn add_data(&self, data: SubSlice<'static, u8>) 
-       -> Result<(), (ErrorCode, SubSlice<'static, u8>)>;
-    fn add_mut_data(&self, data: SubSliceMut<'static, u8>)
-       -> Result<(), (ErrorCode, SubSliceMut<'static, u8>)>;
-    fn clear_data(&self);
+pub trait DigestAlgorithm {
+    /// Length of the digest in bytes.
+    const DIGEST_LEN: usize;
+    /// Length of one input block in bytes (for SHA-3, the Keccak rate).
+    const BLOCK_LEN: usize;
+    /// The digest. For every algorithm in this HIL, `[u8; DIGEST_LEN]`.
+    type Output: AsRef<[u8]> + AsMut<[u8]>;
+    /// A zeroed `Output`, for initializing storage.
+    const ZEROED: Self::Output;
 }
 ```
 
-A successful call to `add_data` or `add_mut_data` will add all of the
-data in the active range of the leasable buffer as input to the hash
-function. A successful call is one which returns `Ok(())` and whose
-completion event passes `Ok(())`. If a client needs to compute a hash over several non-contiguous
-regions of a slice, or multiple slices, it can call these methods multiple
-times. 
+For every implementation of `DigestAlgorithm`, `Output::as_ref()`
+MUST return a slice of exactly `DIGEST_LEN` bytes. The algorithm
+types defined by the HIL are generated by a single macro that uses the
+same length for both, so they meet this by construction; an algorithm
+defined outside the HIL must meet it itself.
 
-There may only be one outstanding `add_data`  or `add_mut_data` operation at
-any time. If either `add_data` or `add_mut_data` returns `Ok(())`, then all
-subsequent calls to `add_data` or `add_mut_data` MUST return `Err((ErrorCode::BUSY, ...))`
-until a completion callback delivered through `ClientData`.
+`Output` is an associated type rather than `[u8; Self::DIGEST_LEN]`
+because stable Rust does not allow an associated constant to be used
+as an array length in code that is generic over the algorithm. It is
+initialized from `ZEROED` rather than through `Default` because
+arrays implement `Default` only up to 32 elements, which excludes the
+SHA-384 and SHA-512 digests.
 
-```rust
-pub trait ClientData<'a, const L: usize> {
-    fn add_data_done(&'a self, result: Result<(), ErrorCode>, data: SubSlice<'static, u8>);
-    fn add_mut_data_done(
-        &'a self,
-        result: Result<(), ErrorCode>,
-        data: SubSliceMut<'static, u8>,
-    );
-}
-```
+The HIL defines algorithm types for MD5, SHA-1, SHA-224, SHA-256,
+SHA-384, SHA-512, SHA-512/224, SHA-512/256, SHA3-224, SHA3-256,
+SHA3-384, SHA3-512 and SM3. New algorithms do not require changes to
+the trait and can be added by defining a new type.
 
-The `data` parameters of `add_data_done` and `add_mut_data_done` indicate what
-data was added and what remains to be added to the digest. If either callback
-has a `result` value of `Ok(())`, then the active region of `data` MUST be zero
-length and all of the data in the active region passed through the corresponding
-call MUST have been added to the digest. 
+All other traits in this HIL are generic over the algorithm. A digest
+engine that supports SHA-256 and SHA-384 implements both
+`Digest<Sha256>` and `Digest<Sha384>`. A client that needs SHA-256
+requires `Digest<Sha256>`, so connecting it to an engine that does
+not support SHA-256 fails at compile time rather than at run time.
 
-A call to `DigestData::clear_data()` terminates the current digest computation and
-clears out all internal state to start a new one.
-If there is an outstanding `add_data` or `add_data_mut` when `clear_data()` is called,
-the digest engine MUST issue a corresponding callback with an `Err(ErrorCode::CANCEL)`.
+The reasoning behind this choice, and its main open consequence for
+engines that switch algorithms at run time, are in Sections 6.2.4 and
+7.4.
 
-A digest engine MUST accept multiple calls to `add_data` and `add_mut_data`. Each 
-call appends to the data over which the digest is computed. 
-
-3 Computing and Verification: `DigestHash`, `DigestVerify`, `ClientHash`, and `ClientVerify`
+3 Reading Bytes from Any Memory: `ReadByte`
 ===============================
 
-Once all of the data has been added as the input to a digest, a client
-can either compute the digest or ask the digest engine to compare its
-computed digest with a known value (verify). These traits have a
-generic parameter `L` which defines the length of the digest in bytes.
-A SHA256 digest engine, for example, has an `L` of 32.
+Digest input may come from several kinds of memory:
 
+  1. **Process memory**, shared with the kernel through a read-only
+     allow and accessed as a `ReadableProcessSlice`. Its bytes are
+     `ReadableProcessByte`s: each byte is behind a `Cell`, because a
+     process may allow the same memory more than once (for example as
+     both a read-only and a read-write buffer), so the kernel cannot
+     assume the bytes are unaliased.
+  2. **Kernel memory**, such as flash holding a process image or a
+     kernel RAM buffer, accessed as `&[u8]`.
+
+A digest engine can only needs to be able to _read bytes_ as a cursor.
+`ReadByte` captures that operation so that the same driver code
+handles both kinds of input.
 
 ```rust
-pub trait DigestHash<'a, const L: usize> {
-    fn set_hash_client(&'a self, client: &'a dyn ClientHash<'a, L>);
-    fn run(&'a self, digest: &'static mut [u8; L])
-        -> Result<(), (ErrorCode, &'static mut [u8; L])>;
+pub trait ReadByte {
+    fn read_byte(&self) -> u8;
+
+    /// Copy `src` into `dst`, up to the length of the shorter.
+    /// Implementations override this where a faster path exists.
+    fn copy_into(src: &[Self], dst: &mut [u8])
+    where
+        Self: Sized,
+    {
+        for (d, s) in dst.iter_mut().zip(src) {
+            *d = s.read_byte();
+        }
+    }
 }
 
-pub trait ClientHash<'a, const L: usize> {
-    fn hash_done(&'a self, result: Result<(), ErrorCode>, digest: &'static mut [u8; L]);
-}
-
-pub trait DigestVerify<'a, const L: usize> {
-    fn set_verify_client(&'a self, client: &'a dyn ClientVerify<'a, L>);
-    fn verify(&'a self, compare: &'static mut [u8; L])
-	    -> Result<(), (ErrorCode, &'static mut [u8; L])>;
-}
-
-pub trait ClientVerify<'a, const L: usize> {
-    fn verification_done(&'a self, result: Result<bool, ErrorCode>, compare: &'static mut [u8; L]);
-}
+impl ReadByte for u8 { /* read_byte: *self; copy_into: copy_from_slice */ }
+impl ReadByte for ReadableProcessByte { /* read_byte: self.get() */ }
 ```
 
-Calls to `DigestHash::run` and `DigestHash::verify` perform the hash
-function on all of the data that has been added with calls to
-`add_data` and `add_data_mut`. If there is an outstanding call to
-`add_data`, `add_data_mut`, `run`, or `verify` they MUST return
-`Err(ErrorCode::BUSY)`.
+A `ReadableProcessSlice` is turned into a `&[ReadableProcessByte]`,
+without `unsafe`, through `source.iter().as_slice()`. On that slice
+the ordinary slice methods are available: e.g. sub-slicing, and
+splitting into whole words with `as_chunks::<4>()`.
 
-The `ClientHash::hash_done` callback returns the computed digest
-stored in the `digest` slice. If the `result` argument is `Err((...))`,
-the `digest` slice may store any values. If the `result` argument
-is `Ok(())` the `digest` slice MUST store the computed digest.
+Both `read_byte` implementations compile to a single load, so a
+driver's loop over `&[B: ReadByte]` costs the same as a loop over
+`&[u8]` (Section 6.3). `copy_into` exists for drivers that move data
+by DMA, where such a driver owns a DMA buffer, and `copy_into` fills
+it with `memcpy` when the source is kernel memory and byte-by-byte
+when it is process memory.
 
-The `DigestVerity:verify` takes an existing digest as its `compare`
-parameter. It triggers the digest engine to compute the digest, then
-compares the computed value with what was passed in `compare`. If the
-computed and provided values match, then `ClientVerify` passes
-`Ok(true)`; if they do not match then it passes `Ok(false)`.  An `Err`
-result indicates that there was an error in computing the digest.
+<!-- TODO: decide where ReadByte lives. It is not digest-specific and
+the AES HIL is likely to need it, other HILs may end up using it as
+well. kernel::hil::crypto is a current candidate. -->
 
-Calling either `DigestHash::run` or `DigestVerify::verify` completes
-the digest calculation, returning the digest engine to an idle
-state for the next computation.
 
-4 Composite Traits 
+4 One-shot Digest: `Digest`, `DigestSink` and `DigestClient`
 ===============================
 
-The Digest HIL provides many composite traits, so that structures
-which implement multiple traits can be passed around as a single
-reference. The `ClientDataHash` trait is for a client that implements
-both `ClientData` and `ClientHash`. The `ClientDataVerify` trait is
-for a client that implements both `ClientData` and `ClientVerify`.
-The `Client` trait is for a client that implements `ClientData`,
-`ClientHash`, and `ClientVerify`.
+4.1 Overview
+-------------------------------
 
-```rust
-pub trait ClientDataHash<'a, const L: usize>: ClientData<'a, L> + ClientHash<'a, L> {}
-pub trait ClientDataVerify<'a, const L: usize>: ClientData<'a, L> + ClientVerify<'a, L> {}
-pub trait Client<'a, const L: usize>:
-    ClientData<'a, L> + ClientHash<'a, L> + ClientVerify<'a, L> {}
+In a one-shot digest, the client tells the engine how long the message
+is and asks for its digest. The engine then **pulls** the input from
+the client as it has room for it, and **pushes** the result to the
+client when it is done. Data goes directly from where it lives
+(process memory or flash) into the hardware, with no intermediate
+kernel buffer.
+
+The engine is its own *sink*: it hands itself to the client, and the
+client passes input to it. Because the sink is an associated type of
+the engine, every call on the data path is resolved at compile time.
+
+```
+ Client                         Engine (sink)                 Hardware
+   |  digest(len)                    |                           |
+   |-------------------------------->|                           |
+   |            Ok(())               |                           |
+   |<--------------------------------|                           |
+   |                                 |                           |
+   |  loop until len bytes taken:    |                           |
+   |      read_input(&self)          |                           |
+   |<--------------------------------|                           |
+   |      absorb(&[B])               |                           |
+   |-------------------------------->|-- bytes -> FIFO/DMA ----->|
+   |      n                          |                           |
+   |<--------------------------------|                           |
+   |      Ok(n)                      |                           |
+   |-------------------------------->|                           |
+   |                                 |<------- done interrupt ---|
+   |      write_digest(&output)      |                           |
+   |<--------------------------------|                           |
+   |      Ok(())                     |                           |
+   |-------------------------------->|                           |
+   |      digest_done(Ok(()))        |                           |
+   |<--------------------------------|                           |
 ```
 
-
-The `DigestDataHash` trait is for a structure that implements both
-`DigestData` and `DataHash`. The `DigestDataVerify` trait is for a
-client that implements both `DigestData` and `DigestVerify`.  The
-`Digest` trait is for a client that implements `DigestData`,
-`DigestHash`, and `DigestVerify`. These each add an additional
-method, `set_client`, which allows it to store the corresponding
-client as a single reference and use it for all of the relevant
-client callbacks (e.g., `add_data`, `add_mut_data`, `hash_done`, and
-`verification_done`). A digest implementation that implements
-`set_client` MAY choose to not implement the individual client set
-methods for the different traits (e.g., `DigestData::set_client`); if
-it does so, each of these client set methods MUST be marked
-`unimplemented!()`.
-
+4.2 Traits
+-------------------------------
 
 ```rust
-pub trait DigestDataHash<'a, const L: usize>: DigestData<'a, L> + DigestHash<'a, L> {
-    /// Set the client instance which will receive `hash_done()` and
-    /// `add_data_done()` callbacks.
-    fn set_client(&'a self, client: &'a dyn ClientDataHash<L>);
+pub trait DigestSink {
+    /// Absorb a prefix of `data` into the digest. Returns the number
+    /// of bytes absorbed, which MUST be between 1 and `data.len()`
+    /// inclusive when `data` is not empty.
+    fn absorb<B: ReadByte>(&self, data: &[B]) -> usize;
 }
 
-pub trait DigestDataVerify<'a, const L: usize>: DigestData<'a, L> + DigestVerify<'a, L> {
-    /// Set the client instance which will receive `verify_done()` and
-    /// `add_data_done()` callbacks.
-    fn set_client(&'a self, client: &'a dyn ClientDataVerify<L>);
+pub trait Digest<A: DigestAlgorithm> {
+    type Sink: DigestSink;
+
+    /// Compute the digest of a message of `len` bytes.
+    fn digest(&self, len: usize) -> Result<(), ErrorCode>;
+
+    fn set_client(&self, client: &'static dyn DigestClient<A, Self::Sink>);
 }
 
-pub trait Digest<'a, const L: usize>:
-    DigestData<'a, L> + DigestHash<'a, L> + DigestVerify<'a, L>
-{
-    /// Set the client instance which will receive `hash_done()`,
-    /// `add_data_done()` and `verification_done()` callbacks.
-    fn set_client(&'a self, client: &'a dyn Client<'a, L>);
+pub trait DigestClient<A: DigestAlgorithm, S: DigestSink> {
+    /// Pass the next part of the message to `sink`. Returns the
+    /// number of bytes the sink absorbed.
+    fn read_input(&self, sink: &S) -> Result<usize, ErrorCode>;
+
+    /// Receive the finished digest.
+    fn write_digest(&self, output: &A::Output) -> Result<(), ErrorCode>;
+
+    /// The digest operation has finished, successfully or not.
+    fn digest_done(&self, result: Result<(), ErrorCode>);
 }
 ```
 
+An implementation of `Digest<A>` typically sets `type Sink = Self`.
 
-5 Configuration
+4.3 Semantics
+-------------------------------
+
+**`Digest::digest(len)`** starts a digest over a message of exactly
+`len` bytes. Passing the length up front serves engines that must
+know it before they start (such as the STM32 HASH peripheral) and
+lets every engine detect a client that supplies too much or too
+little input. It returns:
+
+  - `Ok(())`: the operation has started. The engine MUST eventually
+    call `digest_done` exactly once for it.
+  - `Err(ErrorCode::BUSY)`: an operation is already in progress.
+  - `Err(ErrorCode::RESERVE)`: no client has been set.
+  - `Err(ErrorCode::SIZE)`: `len` exceeds what the engine supports.
+  - `Err(ErrorCode::NOSUPPORT)`: `len` is 0 and the engine cannot
+    compute the digest of an empty message.
+
+If `digest` returns an error, the engine MUST NOT call any client
+method for that request.
+
+**`DigestClient::read_input` and `DigestSink::absorb`** move input.
+The engine calls `read_input` whenever it can accept at least one
+more byte and fewer than `len` bytes have been absorbed. The client
+keeps an offset into its message, starting at 0. On each
+`read_input` it calls `absorb` on the sink it was given, exactly
+once, passing a non-empty prefix of the rest of the message,
+advances the offset by the value `absorb` returned, and returns that
+value. The client SHOULD pass as many of the remaining bytes as it
+has available contiguously in memory: `absorb` takes only as many as
+the engine has room for, and passing fewer causes additional
+`read_input` calls. The client MUST NOT pass more than the remaining part of the
+`len` bytes. An engine MUST NOT call `read_input` when it has no room,
+since `absorb` may not return 0 for non-empty data.
+
+`read_input` and `write_digest` are synchronous: they transfer data
+and return; they do not report completion. An engine MAY call
+`read_input` from within its `digest` method, to fill the hardware
+before returning. An engine MUST NOT call `digest_done` from within
+`digest`; completion is always reported later, from an interrupt or
+deferred call, as [TRD3](./trd3-hil-design.md) requires. A client
+MUST NOT call `digest` from within `read_input` or `write_digest`;
+the engine returns `BUSY` if it does.
+
+If `read_input` returns an error (for example because the process
+whose memory holds the input has exited, or its allow has been
+replaced), the engine MUST stop the operation and report the error,
+unchanged, through `digest_done`.
+
+**`DigestClient::write_digest`** delivers the finished digest. The
+client copies it wherever it is needed (into process memory, or a
+kernel buffer). If `write_digest` returns an error, the engine passes
+it unchanged to `digest_done`.
+
+**`DigestClient::digest_done`** ends the operation. After it is
+called the engine is idle and `digest` may be called again, including
+from within `digest_done`.
+
+<!-- TODO: brace for controvery over read_input-within-digest,
+specifically w.r.t. TRD3. -->
+
+4.4 Engines that use DMA
+-------------------------------
+
+A driver whose engine reads input by DMA owns its DMA buffer, which
+the board gives it at initialization. In `absorb`, such a driver
+copies as much of `data` as fits into its buffer with `B::copy_into`
+and starts the transfer. This costs one copy, but does not,
+fundamentally, require any more copies when dealing with process
+memory, and requires no additional kernel allocation.
+
+5 Clients
 ===============================
 
-Digest engines can often operate in multiple modes, supporting several
-different hash algorithms and digest sizes. Configuring a digest
-engine occurs out-of-band from adding data and computing digests,
-through separate traits. Each digest algorithm is described by
-a separate trait. This allows compile-time checking that a given
-digest engine supports the required algorithm. For example,
-a digest engine that can compute a SHA512 digest implements
-the `Sha512` trait:
+5.1 Kernel clients
+-------------------------------
+
+A kernel client hashing data in flash, such as a process credential
+checker, implements `read_input` by passing the next part of its
+`&[u8]` to the sink:
 
 ```rust
-pub trait Sha512 {
-    /// Call before Digest::run() to perform Sha512
-    fn set_mode_sha512(&self) -> Result<(), ErrorCode>;
-}
-``` 
-
- 
-The Digest HIL defines seven standard Digest traits:
-  - `Sha224`
-  - `Sha256`
-  - `Sha384`
-  - `Sha512`
-  - `HmacSha256`
-  - `HmacSha384`
-  - `HmacSha512`
-  
-The HMAC configuration methods take a secret key, which is
-used in the HMAC algorithm. For example,
-
-```rust
-pub trait HmacSha384 {
-    /// Call before `Digest::run()` to perform HMACSha384
-    ///
-    /// The key used for the HMAC is passed to this function.
-    fn set_mode_hmacsha384(&self, key: &[u8]) -> Result<(), ErrorCode>;
+fn read_input(&self, sink: &S) -> Result<usize, ErrorCode> {
+    let offset = self.offset.get();
+    let n = sink.absorb(&self.data[offset..self.len]);
+    self.offset.set(offset + n);
+    Ok(n)
 }
 ```
-Configuration methods MUST be called before the first call to `add_data`
-or `add_data_mut`. 
+
+Because `DigestClient` is generic over the sink, such a client is
+generic over the engine it uses. In a typical board there is one
+digest engine, so this produces one copy of the client's code.
+
+5.2 Userspace: the digest capsule
+-------------------------------
+
+The digest syscall capsule exposes one-shot digests to processes.
+The process allows its input (read-only) and an output buffer
+(read-write), and issues one command that starts the digest. The
+capsule's `read_input` enters the process's input buffer, converts it
+with `iter().as_slice()`, and passes the unread part to the sink.
+Its `write_digest` copies the result into the process's output
+buffer. It schedules the upcall from `digest_done`.
+
+The kernel does not copy or snapshot the input. The engine reads it
+in parts, and the process may run between those reads. A process
+MUST NOT modify its input buffer between starting a digest and
+receiving the upcall; if it does, the resulting digest is
+unspecified. Only that process is affected: other processes and
+kernel clients see no difference.
+
+The capsule does not expose a separate verify operation: a process
+compares the digest itself (Section 6.2.2). How the capsule behaves
+when several processes, or a process and a kernel client, want the
+engine at once is open (Section 7.3).
+
+<!-- TODO: syscall driver number and command/allow/upcall numbers,
+once #5290's capsule settles. -->
 
 
-6 Capsules
+6 Design Rationale
 ===============================
 
-There are 5 standard Tock capsules for digests:
+This section records where decisions were made by the Cryptography
+Working Group, including the date of the meeting is given. Notes are
+in `doc/wg/cryptography/notes/`.
 
-  1. `capsules::hmac` provides a system call interface to a digest engine that
-  supports `Digest`, `HmacSha256`, `HmacSha384`, and `HmacSha512`.
-  2. `capsules::sha` provides a system call interface to a digest engine that
-  supports `Digest`, `Sha256`, `Sha384`, and `Sha512`.
-  3. `capsules::virtual_hmac` virtualizes an HMAC engine, allowing multiple clients
-  to share it through queueing. It requires a digest engine that
-  supports `Digest`, `HmacSha256`, `HmacSha384`, and `HmacSha512`.
-  4. `capsules::virtual_sha` virtualizes a SHA engine, allowing multiple clients
-  to share it through queueing. It requires a digest engine that
-  supports `Digest`, `Sha256`, `Sha384`, and `Sha512`.
-  5. `capsules::virtual_digest` virtualizes a SHA/HMAC engine,
-  allowing multiple clients to share it through queueing. It requires
-  a digest engine that supports `Digest`, `HmacSha256`, `HmacSha384`,
-  and `HmacSha512`, `Sha256`, `Sha384`, and `Sha512` and supports
-  all of these operations.
+6.1 The earlier design
+-------------------------------
 
-6 Authors' Address
+The HIL described in version 1 of this TRD had separate traits for
+adding data (`DigestData`), computing the digest (`DigestHash`) and
+comparing against an expected digest (`DigestVerify`), plus
+composite traits combining them. Digest length was a const generic
+`L`, and the algorithm was selected at run time through per-algorithm
+configuration traits (`Sha256::set_mode_sha256()`,
+`HmacSha256::set_mode_hmacsha256(key)`, and so on). Data was passed as
+`SubSlice<'static, u8>` or `SubSliceMut<'static, u8>`.
+
+This version keeps one requirement of the earlier design: digests
+over **read-only data, such as flash, without copying it into RAM**.
+That requirement came from the process loader's integrity checks
+([#2940](https://github.com/tock/tock/issues/2940)) and is met here by
+`ReadByte for u8`.
+
+It drops the rest, for the reasons below.
+
+6.2 Decisions
+-------------------------------
+
+### 6.2.1 Replace the earlier HIL fully (WG, 2026-08-25)
+
+The working group agreed that there should be one digest HIL, and
+that the new one replaces the old rather than coexisting with it. Two
+HILs for the same hardware would split drivers and clients between
+them.
+
+### 6.2.2 No verify in the HIL or the syscall interface (WG, 2026-06-30 and 2026-08-11)
+
+Comparing a computed digest with an expected one is application
+logic, not a hardware operation; the earlier `DigestVerify` was shaped
+by the software implementation rather than by hardware. Clients
+compare digests themselves. The userspace verify command was removed
+from the SHA capsule for the same reason
+([#4855](https://github.com/tock/tock/pull/4855)).
+
+### 6.2.3 One trait for data and result (WG, 2026-08-11)
+
+The earlier `DigestData` and `DigestHash` were always implemented and
+used together; no hardware or client was found that uses one without
+the other. They are merged into `Digest`.
+
+### 6.2.4 Algorithm as a type, not a length or a mode (WG, 2026-06-30)
+
+A const length cannot distinguish algorithms with the same digest
+length (SHA-256 and SHA3-256), and run-time mode selection turns a
+wiring mistake into a run-time error. The working group's direction
+for cryptographic HILs is to encode algorithm and parameters in the
+type system where practical. The idea of algorithm types was first
+proposed for this HIL in
+[#3866](https://github.com/tock/tock/pull/3866); unlike that
+proposal, the algorithm type here carries an associated `Output`
+rather than being the output type itself.
+
+### 6.2.5 Message length up front (WG, 2026-08-04)
+
+Some engines need the total length before the first byte. This was
+first proposed as an optional `preset_message_length` on the earlier
+HIL ([#5032](https://github.com/tock/tock/pull/5032)); here it is an
+argument of `digest`, which makes it mandatory and lets every engine
+check the amount of input.
+
+### 6.2.6 The HIL is minimal; sharing is above it (WG, 2026-07-14 and 2026-08-18)
+
+The HIL is as close to the hardware as is reasonable. Coordinating
+multiple users of one engine is the job of a layer above the HIL
+(a virtualizer or a driver mutex), and the working group agreed that
+this is orthogonal to how data moves through the HIL. The HIL
+therefore says nothing about sharing; Section 7.3 covers what is
+still undecided about it.
+
+### 6.2.7 Drivers own their buffers (WG, 2026-08-25)
+
+An earlier draft had DMA-specific methods for passing buffers to the
+driver. These were removed: a driver that needs a buffer receives it
+at initialization, and clients only ever pass slices of their own
+data.
+
+### 6.2.8 Pull with a typed sink
+
+The data path was chosen by measurement, described next.
+
+6.3 Data movement: alternatives considered
+-------------------------------
+
+Five data-movement designs were built and measured on an STM32U545,
+hashing 256 B to 8 KiB with SHA-256 with the engine in CPU (FIFO)
+transfer mode. Only the HIL and the code depending on it differed
+between them; every design produced identical digests for every
+input.
+
+  1. **Buffer** (the [#5237](https://github.com/tock/tock/pull/5237)
+     prototype, the baseline below): the engine lends the client a
+     `&mut [u8]`, the client copies its input into it.
+  2. **Closure** (the design in
+     [#5290](https://github.com/tock/tock/pull/5290) as of
+     November 2026): the engine passes the client a
+     `&mut dyn FnMut(&ReadableProcessSlice) -> Result<usize, ErrorCode>`,
+     and the client calls it with its input.
+  3. **`Into<&[u8]>`**: as 2, but process memory is converted to a
+     plain `&[u8]` with `unsafe`.
+  4. **`&[ReadableProcessByte]`**: as 2, but the closure receives a
+     `&[ReadableProcessByte]`.
+  5. **Sink**: the design in Section 4.
+
+| Input | Closure | `Into<&[u8]>` | `&[ReadableProcessByte]` | Sink |
+|-------|---------|---------------|--------------------------|------|
+| 256 B | 0.98×   | 1.03×         | 1.03×                    | 1.04× |
+| 512 B | 0.93×   | 1.01×         | 1.01×                    | 1.02× |
+| 1 KiB | 0.95×   | 1.11×         | 1.11×                    | 1.12× |
+| 2 KiB | 0.92×   | 1.18×         | 1.18×                    | 1.19× |
+| 4 KiB | 0.90×   | 1.26×         | 1.27×                    | 1.28× |
+| 8 KiB | 0.88×   | 1.34×         | 1.34×                    | 1.36× |
+
+*Speed relative to the buffer design (above 1 is faster).*
+
+| Design                   | `.text` vs. buffer | Safe |
+|--------------------------|--------------------|------|
+| Closure                  | +1.48 KiB          | Yes  |
+| `Into<&[u8]>`            | +1.37 KiB          | No   |
+| `&[ReadableProcessByte]` | +1.42 KiB          | Yes  |
+| Sink                     | −28 B              | Yes  |
+
+*Kernel code size relative to the buffer design. Static RAM was the
+same in every design.*
+
+What the measurements show:
+
+  - **The copy is what costs time.** Every design that removes the
+    copy into an intermediate buffer is faster than the buffer
+    design, increasingly so for larger inputs.
+  - **Closures cost space and, alone, time.** The closure design is
+    slower than the buffer design and 1.48 KiB larger. Most of the
+    added code is outside the data path: the `dyn FnMut` closures
+    themselves, and the closure-taking `write_digest` being compiled
+    once per algorithm.
+  - **`Into<&[u8]>` is unsound.** A `&[u8]` promises the compiler that
+    the bytes do not change while the reference exists. The kernel
+    cannot keep that promise for process memory, which may be
+    allowed more than once and written through an overlapping
+    `WriteableProcessSlice` while the `&[u8]` is alive. It is
+    included only as an upper bound on how fast a copy-free path can
+    be.
+  - **Safety is free on the data path.** `&[ReadableProcessByte]`
+    matches the unsound design's speed, because reading through a
+    `Cell` compiles to an ordinary load.
+  - **The sink is the only design that is faster and no larger.**
+    Replacing the closures with a sink resolved at compile time, and
+    passing the output by reference, removes the code-size cost.
+
+These measurements cover one engine, one algorithm, and CPU transfer
+mode only. No DMA engine and no engine on an external bus has been
+measured.
+
+<!-- TODO: link the measurement commits and the "New Digest HIL
+proposal: part 2" document. -->
+
+
+7 Open Questions
+===============================
+
+This section lists what this version of the HIL deliberately leaves
+open. For each, it records what is known and what would settle it,
+so that discussion can start from there.
+
+7.1 Streaming digests
+-------------------------------
+
+In a streaming digest the client supplies the message in parts
+(`update`, repeated) and then asks for the result (`finalize`), and
+the engine keeps intermediate state between calls.
+
+**Known needs:** some engines only support incremental hashing; some
+uses, such as firmware measurement, require it; and FIPS-style
+interfaces separate start, update and finalize (WG, 2026-03-20).
+Conversely, some one-shot HMAC engines cannot be safely exposed
+through a streaming interface, because intermediate state could
+leak (WG, 2026-03-20).
+
+**Unresolved:**
+
+  - *Who holds the intermediate state.* The engine, the kernel (for
+    example in a process's grant), or userspace. Platforms differ:
+    one keeps state in userspace and wants import/export; another's
+    library hands state back to its caller (WG, 2026-04-03). The
+    design in [#5290](https://github.com/tock/tock/pull/5290) has the
+    client save and restore a `Context` around each call.
+  - *Stalling.* If a process can call `update` and then never
+    `finalize`, it holds the engine and blocks every other user. This
+    is why the SHA capsule exposes only an end-to-end operation
+    ([#4855](https://github.com/tock/tock/pull/4855)). A proposed
+    answer is a scheduling or preemption policy in the driver mutex,
+    which does not yet exist.
+
+**What would settle it:** a streaming prototype on at least one engine
+that can save and restore state, a decision on where state lives, and
+a demonstrated answer to stalling across multiple processes.
+
+7.2 Keyed digests (HMAC) and keys
+-------------------------------
+
+This version defines no HMAC interface. The earlier HIL took the key
+as a non-`'static` `&[u8]` at configuration time. That forces engines
+that need the key more than once (the STM32 HASH engine consumes it
+at both the start and the end of an HMAC) to copy it into their own
+RAM ([#4826](https://github.com/tock/tock/issues/4826)).
+
+**Unresolved:** how an engine obtains the key (pulled from the client,
+like the input, is a natural fit with Section 4); how to prevent the
+key from being read more times than the algorithm requires (WG,
+2026-08-25); and how hardware key slots that are referenced only by
+handle fit. Key handling is likely common to all cryptographic HILs,
+not specific to digests.
+
+7.3 Sharing an engine among clients
+-------------------------------
+
+The HIL does not say how multiple clients share an engine
+(Section 6.2.6). The candidate is a driver mutex
+([#5233](https://github.com/tock/tock/pull/5233)). It has been
+questioned on several points: down-casting introduces run-time errors
+(WG, 2026-08-04), reference counting is hazardous (WG, 2026-08-11),
+and there is no single unit of ownership (WG, 2026-08-18). Whether
+the userspace capsule queues requests or returns `BUSY` is also
+undecided.
+
+**What would settle it:** the example requested in review of
+[#5237](https://github.com/tock/tock/pull/5237): one SHA-256 engine
+shared by the process credential checker and the userspace capsule,
+with multiple processes, showing contention and error handling end to
+end, compared against an equivalent virtualizer.
+
+7.4 Multi-mode engines and run-time algorithm choice
+-------------------------------
+
+Under Section 2, a client fixes its algorithm at compile time. Some
+engines (STM32, lowRISC) support several algorithms in one peripheral,
+and a single capsule may want to let a process choose among them at
+run time. The working group has not agreed whether that choice should
+be made through a run-time enumeration of algorithms, or above the
+HIL by a component holding one `Digest<A>` per algorithm (WG,
+2026-08-04 and 2026-08-11). This interacts with Section 7.3, since a
+multi-mode engine is shared among its algorithms even when it has one
+client.
+
+
+8 Implementation
+===============================
+
+<!-- TODO: point to the reference implementation (STM32U545 driver,
+capsule and test) once #5290 is updated to the design in Section 4. -->
+
+
+9 Authors' Address
 =================================
 
-    Alistair Francis
-    alistair.francis@wdc.com
+<!-- TODO: author addresses. -->
 
-    Philip Levis
-    409 Gates Hall
-    Stanford University
-    Stanford, CA 94305
-    USA
-    pal@cs.stanford.edu
+Version 1 of this document was written by Alistair Francis and
+Philip Levis.
