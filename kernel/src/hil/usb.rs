@@ -4,16 +4,16 @@
 
 //! Interface to USB controller hardware
 
-use tock_registers_v0::registers::InMemoryRegister;
+use core::sync::atomic::AtomicU8;
 
 /// USB controller interface
 pub trait UsbController<'a> {
     fn set_client(&self, client: &'a dyn Client<'a>);
 
     // Should be called before `enable_as_device()`
-    fn endpoint_set_ctrl_buffer(&self, buf: &'a [InMemoryRegister<u8>]);
-    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]);
-    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]);
+    fn endpoint_set_ctrl_buffer(&self, buf: &'a [AtomicU8]);
+    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]);
+    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]);
 
     // Must be called before `attach()`
     fn enable_as_device(&self, speed: DeviceSpeed);

@@ -75,6 +75,7 @@ members = [
     "boards/configurations/nrf52840dk/nrf52840dk-test-sha256",
     "boards/configurations/nrf52840dk/nrf52840dk-test-usb-cdc",
     "boards/configurations/microbit_v2/microbit_v2-test-dynamic-app-load",
+    "boards/configurations/qemu_arm_mps2_an386/qemu_arm_mps2_an386-test-apploader",
     "boards/configurations/qemu_rv32_virt/qemu_rv32_virt-test-ci",
     "boards/configurations/qemu_rv64_virt/qemu_rv64_virt-test-ci",
     "boards/tutorials/nrf52840dk-root-of-trust-tutorial",
@@ -152,13 +153,10 @@ authors = ["Tock Project Developers <devel@lists.tockos.org>"]
 edition = "2021"
 
 [workspace.dependencies]
-# TODO: This will be the workspace dependency used by most of our crates, but at
-# the moment every crate that wants default features to be enabled still uses
-# the old APIs. Uncomment this when a crate has been migrated off the old APIs.
-#tock-registers = {
-#    git = "https://github.com/tock/tock-registers.git",
-#    rev = "86008616e0082f4a75e2cf1b33c94b78cbaf7f5f",
-#}
+tock-registers = {
+    git = "https://github.com/tock/tock-registers.git",
+    rev = "86008616e0082f4a75e2cf1b33c94b78cbaf7f5f",
+}
 # TODO: Once tock-registers 2.0 has been released, remove
 # tock-registers-nodefault and have each crate that used it specify their
 # tock-registers dependency individually.

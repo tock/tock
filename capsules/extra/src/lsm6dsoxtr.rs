@@ -28,11 +28,9 @@ use kernel::hil::sensors::{NineDof, NineDofClient};
 use kernel::syscall::{CommandReturn, SyscallDriver};
 use kernel::utilities::cells::{OptionalCell, TakeCell};
 use kernel::{ErrorCode, ProcessId};
-use tock_registers_v0::LocalRegisterCopy;
+use tock_registers::{LocalRegisterCopy, register_bitfields};
 
 pub const DRIVER_NUM: usize = driver::NUM::Lsm6dsoxtr as usize;
-
-use tock_registers_v0::register_bitfields;
 
 pub const CHIP_ID: u8 = 0x6C;
 pub const ACCELEROMETER_BASE_ADDRESS: u8 = 0x6A;

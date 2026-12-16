@@ -9,12 +9,13 @@
 
 use crate::gpio::RPGpioPin;
 use core::cell::Cell;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use kernel::hil;
 use kernel::hil::usb::TransferType;
 use kernel::utilities::StaticRef;
 use kernel::utilities::cells::OptionalCell;
 use tock_registers_v0::interfaces::{ReadWriteable, Readable, Writeable};
-use tock_registers_v0::registers::{InMemoryRegister, ReadWrite};
+use tock_registers_v0::registers::ReadWrite;
 use tock_registers_v0::{LocalRegisterCopy, register_bitfields, register_structs};
 
 macro_rules! internal_err {
@@ -1282,8 +1283,8 @@ pub enum EndpointType {
 }
 
 pub struct Endpoint<'a> {
-    slice_in: OptionalCell<&'a [InMemoryRegister<u8>]>,
-    slice_out: OptionalCell<&'a [InMemoryRegister<u8>]>,
+    slice_in: OptionalCell<&'a [AtomicU8]>,
+    slice_out: OptionalCell<&'a [AtomicU8]>,
     state: Cell<EndpointState>,
     // Whether a transfer is requested on this IN endpoint.
     request_transmit_in: Cell<bool>,
@@ -1809,14 +1810,17 @@ impl<'a> UsbCtrl<'a> {
                 // Re-construct the SETUP packet from various registers. The
                 // client's ctrl_setup() will parse it as a SetupData
                 // descriptor.
-                ep_buf[0].set(self.dpsram.setup_h.read(SETUP_H::BM_REQUEST_TYPE) as u8);
-                ep_buf[1].set(self.dpsram.setup_h.read(SETUP_H::B_REQUEST) as u8);
-                ep_buf[2].set(self.dpsram.setup_h.read(SETUP_H::W_VALUE_L) as u8);
-                ep_buf[3].set(self.dpsram.setup_h.read(SETUP_H::W_VALUE_H) as u8);
-                ep_buf[4].set(self.dpsram.setup_l.read(SETUP_L::W_INDEX_L) as u8);
-                ep_buf[5].set(self.dpsram.setup_l.read(SETUP_L::W_INDEX_H) as u8);
-                ep_buf[6].set(self.dpsram.setup_l.read(SETUP_L::W_LENGTH_L) as u8);
-                ep_buf[7].set(self.dpsram.setup_l.read(SETUP_L::W_LENGTH_H) as u8);
+                ep_buf[0].store(
+                    self.dpsram.setup_h.read(SETUP_H::BM_REQUEST_TYPE) as u8,
+                    Relaxed,
+                );
+                ep_buf[1].store(self.dpsram.setup_h.read(SETUP_H::B_REQUEST) as u8, Relaxed);
+                ep_buf[2].store(self.dpsram.setup_h.read(SETUP_H::W_VALUE_L) as u8, Relaxed);
+                ep_buf[3].store(self.dpsram.setup_h.read(SETUP_H::W_VALUE_H) as u8, Relaxed);
+                ep_buf[4].store(self.dpsram.setup_l.read(SETUP_L::W_INDEX_L) as u8, Relaxed);
+                ep_buf[5].store(self.dpsram.setup_l.read(SETUP_L::W_INDEX_H) as u8, Relaxed);
+                ep_buf[6].store(self.dpsram.setup_l.read(SETUP_L::W_LENGTH_L) as u8, Relaxed);
+                ep_buf[7].store(self.dpsram.setup_l.read(SETUP_L::W_LENGTH_H) as u8, Relaxed);
 
                 let size = self.dpsram.setup_l.read(SETUP_L::W_LENGTH_L)
                     + (self.dpsram.setup_l.read(SETUP_L::W_LENGTH_H) << 8);
@@ -1920,7 +1924,7 @@ impl<'a> UsbCtrl<'a> {
                             .read(EP_BUFFER_CONTROL::TRANSFER_LENGTH0);
                         let slice = self.descriptors[endpoint].slice_out.unwrap_or_panic();
                         for idx in 0..size as usize {
-                            slice[idx].set(self.dpsram.ep0_buffer0[idx].get());
+                            slice[idx].store(self.dpsram.ep0_buffer0[idx].get(), Relaxed);
                         }
                         self.client
                             .map(|client| match client.ctrl_out(endpoint, size) {
@@ -2023,7 +2027,7 @@ impl<'a> UsbCtrl<'a> {
                     let slice = self.descriptors[endpoint].slice_in.unwrap_or_panic();
 
                     for idx in 0..size {
-                        self.dpsram.ep0_buffer0[idx].set(slice[idx].get());
+                        self.dpsram.ep0_buffer0[idx].set(slice[idx].load(Relaxed));
                     }
 
                     if self.next_pid_in[endpoint].get() == 1 {
@@ -2116,7 +2120,8 @@ impl<'a> UsbCtrl<'a> {
                     let slice = self.descriptors[endpoint].slice_in.unwrap_or_panic();
 
                     for idx in 0..size {
-                        self.dpsram.buffers[(64 * (endpoint - 1)) + idx].set(slice[idx].get());
+                        self.dpsram.buffers[(64 * (endpoint - 1)) + idx]
+                            .set(slice[idx].load(Relaxed));
                     }
                     if self.next_pid_in[endpoint].get() == 1 {
                         self.dpsram.ep_buf_ctrl[endpoint].ep_in_buf_ctrl.modify(
@@ -2210,7 +2215,10 @@ impl<'a> UsbCtrl<'a> {
         let slice = self.descriptors[endpoint].slice_out.unwrap_or_panic();
 
         for idx in 0..size as usize {
-            slice[idx].set(self.dpsram.buffers[(64 * (endpoint - 1)) + idx].get());
+            slice[idx].store(
+                self.dpsram.buffers[(64 * (endpoint - 1)) + idx].get(),
+                Relaxed,
+            );
         }
         let (transfer_type, in_state, out_state) =
             self.descriptors[endpoint].state.get().bulk_state();
@@ -2238,7 +2246,7 @@ impl<'a> hil::usb::UsbController<'a> for UsbCtrl<'a> {
         self.client.set(client);
     }
 
-    fn endpoint_set_ctrl_buffer(&self, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_ctrl_buffer(&self, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             panic!("Endpoint buffer must be at least 8 bytes");
         }
@@ -2249,7 +2257,7 @@ impl<'a> hil::usb::UsbController<'a> for UsbCtrl<'a> {
         self.descriptors[0].slice_out.set(buf);
     }
 
-    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             panic!("Endpoint buffer must be at least 8 bytes");
         }
@@ -2262,7 +2270,7 @@ impl<'a> hil::usb::UsbController<'a> for UsbCtrl<'a> {
         self.descriptors[endpoint].slice_in.set(buf);
     }
 
-    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             panic!("Endpoint buffer must be at least 8 bytes");
         }

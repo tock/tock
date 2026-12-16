@@ -5,6 +5,7 @@
 //! Universal Serial Bus Device with EasyDMA (USBD)
 
 use core::cell::Cell;
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use cortexm4f::support::with_interrupts_disabled;
 use kernel::hil;
 use kernel::hil::usb::TransferType;
@@ -12,7 +13,7 @@ use kernel::utilities::StaticRef;
 use kernel::utilities::cells::OptionalCell;
 use tock_registers_v0::fields::Field;
 use tock_registers_v0::interfaces::{ReadWriteable, Readable, Writeable};
-use tock_registers_v0::registers::{InMemoryRegister, ReadOnly, ReadWrite, WriteOnly};
+use tock_registers_v0::registers::{ReadOnly, ReadWrite, WriteOnly};
 use tock_registers_v0::{LocalRegisterCopy, register_bitfields, register_structs};
 
 use crate::power;
@@ -298,9 +299,8 @@ pub struct UsbdRegisters<'a> {
 
 mod detail {
     use super::{Amount, Count};
-    use core::marker::PhantomData;
+    use core::{marker::PhantomData, sync::atomic::AtomicU8};
     use tock_registers_v0::interfaces::Writeable;
-    use tock_registers_v0::registers::InMemoryRegister;
     use tock_registers_v0::registers::{ReadOnly, ReadWrite};
 
     #[repr(C)]
@@ -315,7 +315,7 @@ mod detail {
     }
 
     impl<'a> EndpointRegisters<'a> {
-        pub fn set_buffer(&self, slice: &'a [InMemoryRegister<u8>]) {
+        pub fn set_buffer(&self, slice: &'a [AtomicU8]) {
             self.ptr.set(slice.as_ptr().cast::<u8>() as u32);
             self.maxcnt.write(Count::MAXCNT.val(slice.len() as u32));
         }
@@ -678,8 +678,8 @@ pub enum BulkOutState {
 }
 
 pub struct Endpoint<'a> {
-    slice_in: OptionalCell<&'a [InMemoryRegister<u8>]>,
-    slice_out: OptionalCell<&'a [InMemoryRegister<u8>]>,
+    slice_in: OptionalCell<&'a [AtomicU8]>,
+    slice_out: OptionalCell<&'a [AtomicU8]>,
     state: Cell<EndpointState>,
     // The USB controller can only process one DMA transfer at a time (over all endpoints). The
     // request_transmit_* bits allow to queue transfers until the DMA becomes available again.
@@ -1631,14 +1631,14 @@ impl<'a> Usbd<'a> {
                 // Re-construct the SETUP packet from various registers. The
                 // client's ctrl_setup() will parse it as a SetupData
                 // descriptor.
-                ep_buf[0].set((self.registers.bmrequesttype.get() & 0xff) as u8);
-                ep_buf[1].set((self.registers.brequest.get() & 0xff) as u8);
-                ep_buf[2].set(self.registers.wvaluel.read(Byte::VALUE) as u8);
-                ep_buf[3].set(self.registers.wvalueh.read(Byte::VALUE) as u8);
-                ep_buf[4].set(self.registers.windexl.read(Byte::VALUE) as u8);
-                ep_buf[5].set(self.registers.windexh.read(Byte::VALUE) as u8);
-                ep_buf[6].set(self.registers.wlengthl.read(Byte::VALUE) as u8);
-                ep_buf[7].set(self.registers.wlengthh.read(Byte::VALUE) as u8);
+                ep_buf[0].store((self.registers.bmrequesttype.get() & 0xff) as u8, Relaxed);
+                ep_buf[1].store((self.registers.brequest.get() & 0xff) as u8, Relaxed);
+                ep_buf[2].store(self.registers.wvaluel.read(Byte::VALUE) as u8, Relaxed);
+                ep_buf[3].store(self.registers.wvalueh.read(Byte::VALUE) as u8, Relaxed);
+                ep_buf[4].store(self.registers.windexl.read(Byte::VALUE) as u8, Relaxed);
+                ep_buf[5].store(self.registers.windexh.read(Byte::VALUE) as u8, Relaxed);
+                ep_buf[6].store(self.registers.wlengthl.read(Byte::VALUE) as u8, Relaxed);
+                ep_buf[7].store(self.registers.wlengthh.read(Byte::VALUE) as u8, Relaxed);
                 let size = self.registers.wlengthl.read(Byte::VALUE)
                     + (self.registers.wlengthh.read(Byte::VALUE) << 8);
 
@@ -1937,7 +1937,7 @@ impl<'a> hil::usb::UsbController<'a> for Usbd<'a> {
         self.client.set(client);
     }
 
-    fn endpoint_set_ctrl_buffer(&self, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_ctrl_buffer(&self, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             panic!("Endpoint buffer must be at least 8 bytes");
         }
@@ -1948,7 +1948,7 @@ impl<'a> hil::usb::UsbController<'a> for Usbd<'a> {
         self.descriptors[0].slice_out.set(buf);
     }
 
-    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_in_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             panic!("Endpoint buffer must be at least 8 bytes");
         }
@@ -1961,7 +1961,7 @@ impl<'a> hil::usb::UsbController<'a> for Usbd<'a> {
         self.descriptors[endpoint].slice_in.set(buf);
     }
 
-    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [InMemoryRegister<u8>]) {
+    fn endpoint_set_out_buffer(&self, endpoint: usize, buf: &'a [AtomicU8]) {
         if buf.len() < 8 {
             panic!("Endpoint buffer must be at least 8 bytes");
         }
@@ -2177,13 +2177,13 @@ fn inter_endepout(ep: usize) -> Field<u32, Interrupt::Register> {
 }
 
 // Debugging functions.
-fn packet_to_hex(packet: &[InMemoryRegister<u8>], packet_hex: &mut [u8]) {
+fn packet_to_hex(packet: &[AtomicU8], packet_hex: &mut [u8]) {
     let hex_char = |x: u8| {
         if x < 10 { b'0' + x } else { b'a' + x - 10 }
     };
 
     for (i, x) in packet.iter().enumerate() {
-        let x = x.get();
+        let x = x.load(Relaxed);
         packet_hex[2 * i] = hex_char(x >> 4);
         packet_hex[2 * i + 1] = hex_char(x & 0x0f);
     }

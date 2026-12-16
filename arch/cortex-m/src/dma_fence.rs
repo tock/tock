@@ -50,6 +50,7 @@ unsafe impl DmaFence for CortexMDmaFence {
     dmb
                 ",
                 dma_buffer_ptr_reg = in(reg) slice_start_ptr,
+                options(nostack, preserves_flags),
             );
         }
     }
@@ -68,6 +69,7 @@ unsafe impl DmaFence for CortexMDmaFence {
     dmb
                 ",
                 dma_buffer_ptr_reg = in(reg) slice_start_ptr,
+                options(nostack, preserves_flags),
             );
         }
     }

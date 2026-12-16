@@ -132,7 +132,9 @@ pub trait Ticks: Clone + Copy + From<u32> + fmt::Debug + Ord + PartialOrd + Eq {
     fn from_or_max(val: u64) -> Self;
 
     /// Scales the ticks by the specified numerator and denominator. If the resulting value would
-    /// be greater than u32,`u32::MAX` is returned instead
+    /// be greater than u32,`u32::MAX` is returned instead.
+    ///
+    /// A `denominator` of 0 is treated as an unbounded ratio and also returns `u32::MAX`.
     fn saturating_scale(self, numerator: u32, denominator: u32) -> u32;
 }
 
@@ -529,7 +531,9 @@ impl Ticks for Ticks32 {
 
     #[inline]
     fn saturating_scale(self, numerator: u32, denominator: u32) -> u32 {
-        let scaled = self.0 as u64 * numerator as u64 / denominator as u64;
+        let scaled = (self.0 as u64 * numerator as u64)
+            .checked_div(denominator as u64)
+            .unwrap_or(u64::MAX);
         if scaled < u32::MAX as u64 {
             scaled as u32
         } else {
@@ -618,7 +622,9 @@ impl Ticks for Ticks24 {
 
     #[inline]
     fn saturating_scale(self, numerator: u32, denominator: u32) -> u32 {
-        let scaled = self.0 as u64 * numerator as u64 / denominator as u64;
+        let scaled = (self.0 as u64 * numerator as u64)
+            .checked_div(denominator as u64)
+            .unwrap_or(u64::MAX);
         if scaled < u32::MAX as u64 {
             scaled as u32
         } else {
@@ -715,7 +721,9 @@ impl Ticks for Ticks16 {
 
     #[inline]
     fn saturating_scale(self, numerator: u32, denominator: u32) -> u32 {
-        let scaled = self.0 as u64 * numerator as u64 / denominator as u64;
+        let scaled = (self.0 as u64 * numerator as u64)
+            .checked_div(denominator as u64)
+            .unwrap_or(u64::MAX);
         if scaled < u32::MAX as u64 {
             scaled as u32
         } else {
@@ -808,7 +816,11 @@ impl Ticks for Ticks64 {
 
     #[inline]
     fn saturating_scale(self, num: u32, den: u32) -> u32 {
-        let scaled = self.0.saturating_mul(num as u64) / den as u64;
+        let scaled = self
+            .0
+            .saturating_mul(num as u64)
+            .checked_div(den as u64)
+            .unwrap_or(u64::MAX);
         if scaled < u32::MAX as u64 {
             scaled as u32
         } else {
@@ -885,6 +897,18 @@ mod tests {
 
         let t = Test1MHz64().ticks_from_seconds(1 << 31);
         assert_eq!(t.into_u64(), 1_000_000u64 << 31);
+    }
+
+    #[test]
+    fn test_saturating_scale_zero_denominator() {
+        assert_eq!(Ticks16::from(5u32).saturating_scale(1_000, 0), u32::MAX);
+        assert_eq!(Ticks24::from(5u32).saturating_scale(1_000, 0), u32::MAX);
+        assert_eq!(Ticks32::from(5u32).saturating_scale(1_000, 0), u32::MAX);
+        assert_eq!(Ticks64::from(5u32).saturating_scale(1_000, 0), u32::MAX);
+
+        // Zero ticks over a zero denominator saturates as well, rather than
+        // panicking.
+        assert_eq!(Ticks32::from(0u32).saturating_scale(1_000, 0), u32::MAX);
     }
 
     struct Test1KHz16();

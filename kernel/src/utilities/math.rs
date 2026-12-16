@@ -4,41 +4,6 @@
 
 //! Helper functions for common mathematical operations.
 
-/// Represents an integral power-of-two as an exponent.
-#[derive(Copy, Clone, Debug, PartialEq, PartialOrd, Eq, Ord)]
-pub struct PowerOfTwo(u32);
-
-impl PowerOfTwo {
-    /// Returns the base-2 exponent as a numeric type
-    pub fn exp<R>(self) -> R
-    where
-        R: From<u32>,
-    {
-        From::from(self.0)
-    }
-
-    /// Converts a number two the nearest [`PowerOfTwo`] less-than-or-equal to it.
-    pub fn floor<F: Into<u32>>(f: F) -> PowerOfTwo {
-        PowerOfTwo(log_base_two(f.into()))
-    }
-
-    /// Converts a number two the nearest [`PowerOfTwo`] greater-than-or-equal to
-    /// it.
-    pub fn ceiling<F: Into<u32>>(f: F) -> PowerOfTwo {
-        PowerOfTwo(log_base_two(f.into().next_power_of_two()))
-    }
-
-    /// Creates a new [`PowerOfTwo`] representing the number zero.
-    pub fn zero() -> PowerOfTwo {
-        PowerOfTwo(0)
-    }
-
-    /// Converts a [`PowerOfTwo`] to a number.
-    pub fn as_num<F: From<u32>>(self) -> F {
-        (1 << self.0).into()
-    }
-}
-
 /// Get log base 2 of a number.
 ///
 /// Note: this is the floor of the result. Also, an input of 0 results in an
