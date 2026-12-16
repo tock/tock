@@ -31,7 +31,7 @@
 ///
 /// Implementations may use any chip-specific DMA synchronization mechanism.
 /// They do not need to order memory accesses between CPU cores; this trait
-/// orders accesses only between the CPU and DMA peripherals.
+/// orders accesses only between the CPU core which manages the DMA transaction and DMA peripherals.
 ///
 /// Calling [`acquire`](Self::acquire) or [`release`](Self::release) at the
 /// wrong time is not itself unsafe, but safety guarantees 1 and 2 only hold
@@ -71,7 +71,7 @@
 /// 2. **Acquire:** If `acquire(buf)` is called after the program has observed
 ///    that a DMA operation has completed, then every read of `buf` performed
 ///    after `acquire(buf)` returns observes all writes made to `buf` by that
-///    operation, and never an older value.
+///    operation.
 ///
 /// 3. **Scope:** Guarantees 1 and 2 hold for every DMA operation that an
 ///    instance of the implementing type can be used with. An implementation may
@@ -82,14 +82,14 @@
 pub unsafe trait DmaFence: core::fmt::Debug + Send + Sync + Copy {
     /// Expose prior writes to `buf` to subsequent DMA operations.
     ///
-    /// Call this after the last write to `buf` and operation that starts a DMA
-    /// operation over `buf`.
+    /// Call this after the last write to `buf` and before the operation that
+    ///  starts a DMA operation over `buf`.
     ///
     /// # Implementation Requirements
     ///
     /// Implementations must uphold guarantee 1 (**Release**) of the trait's
     /// `Safety` section: all writes to `buf` performed before this call are
-    /// made visible to any DMA operation issued after this call returns. Among
+    /// made visible to any DMA operation initiated after this call returns. Among
     /// other things, this means the compiler
     /// must not sink prior writes to `buf` past this call and, on platforms
     /// with non-coherent caches, dirty cache lines covering `buf` must be
@@ -99,7 +99,7 @@ pub unsafe trait DmaFence: core::fmt::Debug + Send + Sync + Copy {
     /// Expose writes to `buf` by a completed DMA operation to subsequent
     /// reads.
     ///
-    /// Call this after observing, through an MMIO or memory read, that the DMA
+    /// Call this after observing that the DMA
     /// operation over `buf` has completed, and before reading `buf` or creating
     /// a reference to it. Calling it earlier is not unsafe in itself, but the
     /// guarantee below does not hold in that case.
@@ -109,8 +109,7 @@ pub unsafe trait DmaFence: core::fmt::Debug + Send + Sync + Copy {
     /// Implementations must uphold guarantee 2 (**Acquire**) of the trait's
     /// `# Safety` section: when called after the DMA operation's completion has
     /// been observed, every read of `buf` performed after this call returns
-    /// observes all writes made to `buf` by that operation, and never an older
-    /// value. Among other things, this means the compiler must not hoist later
+    /// observes all writes made to `buf` by that operation. Among other things, this means the compiler must not hoist later
     /// reads of `buf` above this call and, on platforms with non-coherent
     /// caches, any cache lines covering `buf` must be invalidated before this
     /// call returns.
