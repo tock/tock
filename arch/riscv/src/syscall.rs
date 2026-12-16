@@ -687,27 +687,26 @@ impl<I: InterruptController> kernel::syscall::UserspaceKernelBoundary for SysCal
     //
     // However, before we can execute any Rust code within a trap handler
     // context, we must set the hart-specific 'are we in a trap handler'
-    // flag as an offset to the `_trap_handler_active` symbol. The chip
+    // flag as an offset to the `trap_handler_active` symbol. The chip
     // crate is responsible for defining this symbol, and ensuring it is
     // large enough to fit `max(mhartid) * MXLEN` bytes.
     //
     // First, calculate its address and save it in a callee-saved
     // register. We use `s2`: the app's `s2` has already been saved, and
     // its not one of the register's we've already restored:
-    la   s2, _trap_handler_active // s2 = addr(_trap_handler_active)
+    la   s2, trap_handler_active  // s2 = addr(trap_handler_active)
     csrr t0, mhartid              // t0 = hartid
-    slli t0, t0, ({XLEN_LOG2}-3)  // t0 = t0 * (XLEN/8)
-    add  s2, s2, t0               // s2 = addr(_trap_handler_active[hartid])
+    add  s2, s2, t0               // s2 = addr(trap_handler_active[hartid])
 
     // Indicate that we are in a trap handler on this hart:
     li   t0, 1                    // t0 = 1
-    sx   t0, 0*({XLEN}/8)(s2)     // _trap_handler_active[hartid] = 1
+    sb   t0, 0(s2)                // trap_handler_active[hartid] = 1
 
     jal  ra, _disable_interrupt_trap_rust_from_app
 
     // Indicate that we are no longer going to be in a trap handler on
     // this hart:
-    sx   x0, 0*({XLEN}/8)(s2)     // _trap_handler_active[hartid] = 0
+    sx   x0, 0(s2)                // trap_handler_active[hartid] = 0
 
 200: // _start_app_trap_continue
 
@@ -769,7 +768,6 @@ impl<I: InterruptController> kernel::syscall::UserspaceKernelBoundary for SysCal
 
             // Constants for XLEN on rv32 and rv64 chips.
             XLEN = const crate::XLEN,
-            XLEN_LOG2 = const crate::XLEN_LOG2,
         );
 
         use tock_registers_v0::LocalRegisterCopy;
