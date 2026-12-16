@@ -161,7 +161,7 @@ impl<'a> hil::entropy::Entropy32<'a> for Trng<'a> {
         Ok(())
     }
 
-    fn set_client(&'a self, client: &'a dyn hil::entropy::Client32) {
+    fn set_client(&self, client: &'a dyn hil::entropy::Client32) {
         self.client.set(client);
     }
 }

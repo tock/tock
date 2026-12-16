@@ -80,6 +80,7 @@ impl<I: 'static + i2c::I2CMaster<'static>, CAP: MemoryAllocationCapability + 'st
             .create_grant(self.driver_num, &self.mem_cap);
 
         let lps25hb_i2c = s.0.write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        lps25hb_i2c.setup();
 
         let buffer = s.2.write([0; capsules_extra::lps25hb::BUF_LEN]);
 

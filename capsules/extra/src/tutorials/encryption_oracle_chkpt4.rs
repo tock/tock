@@ -299,7 +299,7 @@ impl<'a, A: AES<'a, AES128> + AESCtr> SyscallDriver for EncryptionOracleDriver<'
 }
 
 impl<'a, A: AES<'a, AES128> + AESCtr> Client<'a> for EncryptionOracleDriver<'a, A> {
-    fn crypt_done(&'a self, mut source: Option<&'static mut [u8]>, destination: &'static mut [u8]) {
+    fn crypt_done(&self, mut source: Option<&'static mut [u8]>, destination: &'static mut [u8]) {
         unimplemented!()
     }
 }

@@ -12,7 +12,7 @@ use crate::ErrorCode;
 /// Implement this trait and use `set_client()` in order to receive callbacks from an `AES`
 /// instance.
 pub trait Client<'a> {
-    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]);
+    fn crypt_done(&self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]);
 }
 
 /// The number of bytes used for AES block operations.  Keys and IVs must have this length,
@@ -49,7 +49,7 @@ pub trait AES<'a, K: AESKeySize> {
     fn disable(&self);
 
     /// Set the client instance which will receive `crypt_done()` callbacks
-    fn set_client(&'a self, client: &'a dyn Client<'a>);
+    fn set_client(&self, client: &'a dyn Client<'a>);
 
     /// Set the encryption key.
     /// Returns `INVAL` if length is not `AESKeySize::LENGTH`
@@ -144,7 +144,7 @@ pub const CCM_NONCE_LENGTH: usize = 13;
 
 pub trait AESCCM<'a, K: AESKeySize> {
     /// Set the client instance which will receive `crypt_done()` callbacks
-    fn set_client(&'a self, client: &'a dyn CCMClient);
+    fn set_client(&self, client: &'a dyn CCMClient);
 
     /// Set the key to be used for CCM encryption
     fn set_key(&self, key: &[u8]) -> Result<(), ErrorCode>;
@@ -177,7 +177,7 @@ pub trait GCMClient {
 
 pub trait AESGCM<'a, K: AESKeySize> {
     /// Set the client instance which will receive `crypt_done()` callbacks
-    fn set_client(&'a self, client: &'a dyn GCMClient);
+    fn set_client(&self, client: &'a dyn GCMClient);
 
     /// Set the key to be used for GCM encryption
     /// Returns `INVAL` if length is not `AESKeySize::LENGTH`

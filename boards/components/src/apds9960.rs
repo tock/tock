@@ -59,6 +59,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Apds9960Component<I> {
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
         let apds9960_i2c = s.0.write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        apds9960_i2c.setup();
 
         let buffer = s.2.write([0; capsules_extra::apds9960::BUF_LEN]);
 

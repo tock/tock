@@ -130,7 +130,7 @@ impl<'a> crate::otbn::Client<'a> for OtbnRsa<'a> {
 }
 
 impl<'a> RsaCryptoBase<'a> for OtbnRsa<'a> {
-    fn set_client(&'a self, client: &'a dyn Client<'a>) {
+    fn set_client(&self, client: &'a dyn Client<'a>) {
         self.client.set(client);
     }
 

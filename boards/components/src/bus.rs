@@ -175,6 +175,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for I2CMasterBusComponent<I
         let i2c_device = static_buffer
             .1
             .write(I2CDevice::new(self.i2c_mux, self.address));
+        i2c_device.setup();
         let buffer = static_buffer.2.write([0; 1]);
 
         let bus = static_buffer.0.write(I2CMasterBus::new(i2c_device, buffer));

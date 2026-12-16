@@ -65,6 +65,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for BMM150Component<I> {
         let bmm150_i2c = static_buffer
             .0
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        bmm150_i2c.setup();
         let buffer = static_buffer.1.write([0; 8]);
         let bmm150 = static_buffer.2.write(BMM150::new(buffer, bmm150_i2c));
 

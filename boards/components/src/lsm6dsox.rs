@@ -103,6 +103,7 @@ impl<I: 'static + i2c::I2CMaster<'static>, CAP: MemoryAllocationCapability + 'st
         let lsm6dsox_i2c = static_buffer
             .0
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        lsm6dsox_i2c.setup();
         let buffer = static_buffer.1.write([0; 8]);
 
         let lsm6dsox = static_buffer

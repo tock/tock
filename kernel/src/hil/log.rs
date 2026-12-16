@@ -15,7 +15,7 @@ pub trait LogRead<'a> {
     type EntryID;
 
     /// Set the client for reading from a log. The client will be called when reading operations complete.
-    fn set_read_client(&'a self, read_client: &'a dyn LogReadClient);
+    fn set_read_client(&self, read_client: &'a dyn LogReadClient);
 
     /// Read the next entry from the log. The log advances to the next entry after a successful
     /// read. State does not change in the event of a failure.
@@ -56,7 +56,7 @@ pub trait LogReadClient {
 /// An interface for writing to log storage.
 pub trait LogWrite<'a> {
     /// Set the client for appending from a log. The client will be called when writing operations complete.
-    fn set_append_client(&'a self, append_client: &'a dyn LogWriteClient);
+    fn set_append_client(&self, append_client: &'a dyn LogWriteClient);
 
     /// Append an entry to the end of the log. May fail if the entry is too large.
     fn append(

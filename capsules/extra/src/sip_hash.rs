@@ -180,7 +180,7 @@ fn u8to64_le(buf: &[u8], start: usize, len: usize) -> u64 {
 }
 
 impl<'a> Hasher<'a, 8> for SipHasher24<'a> {
-    fn set_client(&'a self, client: &'a dyn Client<8>) {
+    fn set_client(&self, client: &'a dyn Client<8>) {
         self.client.set(client);
     }
 
@@ -293,10 +293,7 @@ impl<'a> Hasher<'a, 8> for SipHasher24<'a> {
         Ok(length)
     }
 
-    fn run(
-        &'a self,
-        digest: &'static mut [u8; 8],
-    ) -> Result<(), (ErrorCode, &'static mut [u8; 8])> {
+    fn run(&self, digest: &'static mut [u8; 8]) -> Result<(), (ErrorCode, &'static mut [u8; 8])> {
         let mut hasher = self.hasher.get();
 
         let b: u64 = ((hasher.length as u64 & 0xff) << 56) | hasher.tail;

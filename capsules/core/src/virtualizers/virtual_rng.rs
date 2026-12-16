@@ -125,6 +125,13 @@ impl<'a> VirtualRngMasterDevice<'a> {
             operation: Cell::new(Op::Idle),
         }
     }
+
+    /// Call this method immediately after `new()` to link this device to the
+    /// mux, otherwise this device will not be polled for randomness
+    /// requests.
+    pub fn setup(&'a self) {
+        self.mux.devices.push_head(self);
+    }
 }
 
 impl<'a> PartialEq<VirtualRngMasterDevice<'a>> for VirtualRngMasterDevice<'a> {
@@ -167,9 +174,7 @@ impl<'a> Rng<'a> for VirtualRngMasterDevice<'a> {
         )
     }
 
-    fn set_client(&'a self, client: &'a dyn Client) {
-        self.mux.devices.push_head(self);
-
+    fn set_client(&self, client: &'a dyn Client) {
         // Set client to handle callbacks for current device
         self.client.set(client);
 

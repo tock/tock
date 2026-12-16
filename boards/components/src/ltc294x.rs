@@ -76,6 +76,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Ltc294xComponent<I> {
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
         let ltc294x_i2c = s.0.write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        ltc294x_i2c.setup();
 
         let buffer = s.2.write([0; capsules_extra::ltc294x::BUF_LEN]);
 

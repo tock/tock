@@ -646,7 +646,7 @@ impl<K: AESKeySize> Aes<'_, K> {
 }
 
 impl<'a, K: AESKeySize> kernel::hil::symmetric_encryption::AESGCM<'a, K> for Aes<'a, K> {
-    fn set_client(&'a self, client: &'a dyn GCMClient) {
+    fn set_client(&self, client: &'a dyn GCMClient) {
         self.gcm_client.set(client);
     }
 
@@ -725,7 +725,7 @@ impl<'a, K: AESKeySize> kernel::hil::symmetric_encryption::AESGCM<'a, K> for Aes
 }
 
 impl<'a, K: AESKeySize> kernel::hil::symmetric_encryption::AESCCM<'a, K> for Aes<'a, K> {
-    fn set_client(&'a self, client: &'a dyn kernel::hil::symmetric_encryption::CCMClient) {
+    fn set_client(&self, client: &'a dyn kernel::hil::symmetric_encryption::CCMClient) {
         self.ccm_client.set(client);
     }
 

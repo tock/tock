@@ -74,6 +74,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Bme280Component<I> {
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
         let bme280_i2c = s.0.write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        bme280_i2c.setup();
         let i2c_buffer = s.1.write([0; 26]);
 
         let bme280 = s.2.write(Bme280::new(bme280_i2c, i2c_buffer));

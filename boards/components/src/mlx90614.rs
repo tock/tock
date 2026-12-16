@@ -90,6 +90,7 @@ impl<
         let mlx90614_smbus = static_buffer
             .0
             .write(SMBusDevice::new(self.i2c_mux, self.i2c_address));
+        mlx90614_smbus.setup();
         let buffer = static_buffer.1.write([0; 14]);
         let mlx90614 = static_buffer.2.write(Mlx90614SMBus::new(
             mlx90614_smbus,

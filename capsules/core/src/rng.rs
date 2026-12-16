@@ -243,8 +243,7 @@ impl<'a, E: Entropy32<'a>> Rng<'a> for Entropy32ToRandom<'a, E> {
         self.egen.cancel()
     }
 
-    fn set_client(&'a self, client: &'a dyn rng::Client) {
-        self.egen.set_client(self);
+    fn set_client(&self, client: &'a dyn rng::Client) {
         self.client.set(client);
     }
 }
@@ -316,8 +315,7 @@ impl<'a, E: Entropy8<'a>> Entropy32<'a> for Entropy8To32<'a, E> {
         self.egen.cancel()
     }
 
-    fn set_client(&'a self, client: &'a dyn entropy::Client32) {
-        self.egen.set_client(self);
+    fn set_client(&self, client: &'a dyn entropy::Client32) {
         self.client.set(client);
     }
 }
@@ -412,8 +410,7 @@ impl<'a, E: Entropy32<'a>> Entropy8<'a> for Entropy32To8<'a, E> {
         self.egen.cancel()
     }
 
-    fn set_client(&'a self, client: &'a dyn entropy::Client8) {
-        self.egen.set_client(self);
+    fn set_client(&self, client: &'a dyn entropy::Client8) {
         self.client.set(client);
     }
 }

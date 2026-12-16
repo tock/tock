@@ -76,6 +76,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Ft6x06Component<I> {
         let ft6x06_i2c = static_buffer
             .0
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        ft6x06_i2c.setup();
 
         let buffer = static_buffer.2.write([0; 17]);
         let events_buffer = static_buffer.3.write([NO_TOUCH, NO_TOUCH]);

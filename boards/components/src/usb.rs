@@ -88,6 +88,7 @@ impl<U: UsbController<'static> + 'static, CAP: MemoryAllocationCapability + 'sta
             self.usbc,
             capsules_extra::usb::usbc_client::MAX_CTRL_PACKET_SIZE_SAM4L,
         ));
+        usb_client.setup();
         self.usbc.set_client(usb_client);
 
         // Configure the USB userspace driver

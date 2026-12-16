@@ -28,7 +28,7 @@ use kernel::{
 pub trait VirtualGpio<'a> {
     fn read(&self) -> bool;
     fn write(&self, val: u32);
-    fn set_client(&'a self, _client: &'a dyn kernel::hil::gpio::Client) {
+    fn set_client(&self, _client: &'a dyn kernel::hil::gpio::Client) {
         // Default implementation does nothing.
     }
     fn disable_interrupts(&self) {

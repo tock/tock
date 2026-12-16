@@ -16,7 +16,7 @@ pub trait Client<'a> {
     ///    - SIZE: The size of the `result` buffer is invalid
     ///    - NOSUPPORT: The operation is not supported
     fn mod_exponent_done(
-        &'a self,
+        &self,
         status: Result<bool, ErrorCode>,
         message: &'static mut [u8],
         modulus: &'static [u8],
@@ -27,7 +27,7 @@ pub trait Client<'a> {
 
 pub trait RsaCryptoBase<'a> {
     /// Set the `Client` client to be called on completion.
-    fn set_client(&'a self, client: &'a dyn Client<'a>);
+    fn set_client(&self, client: &'a dyn Client<'a>);
 
     /// Clear any confidential data.
     fn clear_data(&self);
@@ -85,7 +85,7 @@ pub trait ClientMut<'a> {
     ///    - SIZE: The size of the `result` buffer is invalid
     ///    - NOSUPPORT: The operation is not supported
     fn mod_exponent_done(
-        &'a self,
+        &self,
         status: Result<bool, ErrorCode>,
         message: &'static mut [u8],
         modulus: &'static mut [u8],
@@ -96,7 +96,7 @@ pub trait ClientMut<'a> {
 
 pub trait RsaCryptoBaseMut<'a> {
     /// Set the `ClientMut` client to be called on completion.
-    fn set_client(&'a self, client: &'a dyn ClientMut<'a>);
+    fn set_client(&self, client: &'a dyn ClientMut<'a>);
 
     /// Clear any confidential data.
     fn clear_data(&self);

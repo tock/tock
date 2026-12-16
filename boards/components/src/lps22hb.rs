@@ -52,6 +52,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Lps22hbComponent<I> {
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
         let lps22hb_i2c = s.0.write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        lps22hb_i2c.setup();
 
         let buffer = s.2.write([0; 4]);
 

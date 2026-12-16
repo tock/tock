@@ -120,6 +120,7 @@ impl<U: 'static + hil::usb::UsbController<'static>, CAP: MemoryAllocationCapabil
             self.product_id,
             self.strings,
         ));
+        ctap.setup();
         self.usb.set_client(ctap);
 
         let send_buffer = s.2.write([0; 64]);

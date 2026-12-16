@@ -93,6 +93,7 @@ impl<A: 'static + time::Alarm<'static>, I: 'static + i2c::I2CMaster<'static>> Co
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
         let dfrobot_rainfall_sensor_i2c = s.0.write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        dfrobot_rainfall_sensor_i2c.setup();
         let i2c_buffer = s.1.write([0; BUFFER_SIZE]);
         let alarm = s.3.write(VirtualMuxAlarm::new(self.alarm_mux));
         alarm.setup();

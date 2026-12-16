@@ -437,7 +437,7 @@ impl<'a, K: AESKeySize> kernel::hil::symmetric_encryption::AES<'a, K> for Aes<'a
         self.state.set(State::Idle);
     }
 
-    fn set_client(&'a self, client: &'a dyn kernel::hil::symmetric_encryption::Client<'a>) {
+    fn set_client(&self, client: &'a dyn kernel::hil::symmetric_encryption::Client<'a>) {
         self.classic_client.set(client);
     }
 

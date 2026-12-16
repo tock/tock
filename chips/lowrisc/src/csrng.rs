@@ -190,7 +190,7 @@ impl<'a> CsRng<'a> {
 }
 
 impl<'a> Entropy32<'a> for CsRng<'a> {
-    fn set_client(&'a self, client: &'a dyn Client32) {
+    fn set_client(&self, client: &'a dyn Client32) {
         self.client.set(client);
     }
 

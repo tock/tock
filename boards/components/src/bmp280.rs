@@ -94,6 +94,7 @@ impl<A: 'static + Alarm<'static>, I: 'static + i2c::I2CMaster<'static>> Componen
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
         let bmp280_i2c = s.0.write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        bmp280_i2c.setup();
         let bmp280_alarm = s.1.write(VirtualMuxAlarm::new(self.alarm_mux));
         bmp280_alarm.setup();
 

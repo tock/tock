@@ -69,6 +69,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for Ccs811Component<I> {
         let ccs811_i2c = static_buffer
             .0
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        ccs811_i2c.setup();
         let buffer = static_buffer.1.write([0; 6]);
         let ccs811 = static_buffer.2.write(Ccs811::new(ccs811_i2c, buffer));
         kernel::deferred_call::DeferredCallClient::register(ccs811);

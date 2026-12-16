@@ -11,7 +11,7 @@ use crate::hil::entropy;
 pub trait PubPrivKeyGenerateClient<'a> {
     /// The `generate()` command has been completed.
     fn generation_complete(
-        &'a self,
+        &self,
         result: Result<(), (ErrorCode, &'static mut [u8], &'static mut [u8])>,
     );
 }
@@ -192,7 +192,7 @@ pub trait PubPrivKeyGenerate<'a>: PubPrivKey {
     /// Set the client. This client will be called when the `generate()`
     /// function is complete. If using an existing key this doesn't need to be
     /// used.
-    fn set_client(&'a self, client: &'a dyn PubPrivKeyGenerateClient<'a>);
+    fn set_client(&self, client: &'a dyn PubPrivKeyGenerateClient<'a>);
 
     /// This generates a new private/public key pair. The length will be
     /// hard coded by the implementation, for example RSA 2048 will create a
@@ -211,7 +211,7 @@ pub trait PubPrivKeyGenerate<'a>: PubPrivKey {
     ///     - `OFF`: The underlying `trng` is powered down.
     ///     - `SIZE`: An invalid buffer size was supplied.
     fn generate(
-        &'a self,
+        &self,
         trng: &'a dyn entropy::Entropy32,
         public_key_buffer: &'static mut [u8],
         private_key_buffer: &'static mut [u8],

@@ -129,7 +129,7 @@ pub trait Entropy32<'a> {
     fn cancel(&self) -> Result<(), ErrorCode>;
 
     /// Set the client to receive `entropy_available` callbacks.
-    fn set_client(&'a self, _: &'a dyn Client32);
+    fn set_client(&self, _: &'a dyn Client32);
 }
 
 /// An [Entropy32] client
@@ -190,7 +190,7 @@ pub trait Entropy8<'a> {
     fn cancel(&self) -> Result<(), ErrorCode>;
 
     /// Set the client to receive `entropy_available` callbacks.
-    fn set_client(&'a self, _: &'a dyn Client8);
+    fn set_client(&self, _: &'a dyn Client8);
 }
 
 /// An [Entropy8] client

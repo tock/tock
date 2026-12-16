@@ -122,6 +122,7 @@ impl<I: 'static + i2c::I2CMaster<'static>> Component for I2CComponent<I> {
 
     fn finalize(self, static_buffer: Self::StaticInput) -> Self::Output {
         let i2c_device = static_buffer.write(I2CDevice::new(self.i2c_mux, self.address));
+        i2c_device.setup();
 
         i2c_device
     }

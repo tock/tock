@@ -154,7 +154,7 @@ impl<'a> Otbn<'a> {
     }
 
     /// Set the client instance which will receive
-    pub fn set_client(&'a self, client: &'a dyn Client<'a>) {
+    pub fn set_client(&self, client: &'a dyn Client<'a>) {
         self.client.set(client);
     }
 

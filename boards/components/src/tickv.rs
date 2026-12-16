@@ -136,6 +136,7 @@ impl<
 
     fn finalize(self, static_buffer: Self::StaticInput) -> Self::Output {
         let virtual_flash = static_buffer.0.write(FlashUser::new(self.mux_flash));
+        virtual_flash.setup();
 
         let driver = static_buffer.1.write(TicKVSystem::new(
             virtual_flash,

@@ -91,6 +91,7 @@ impl<A: 'static + time::Alarm<'static>, I: 'static + i2c::I2CMaster<'static>> Co
         let si7021_i2c = static_buffer
             .1
             .write(I2CDevice::new(self.i2c_mux, self.i2c_address));
+        si7021_i2c.setup();
 
         let si7021_alarm = static_buffer.0.write(VirtualMuxAlarm::new(self.alarm_mux));
         si7021_alarm.setup();

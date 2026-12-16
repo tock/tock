@@ -303,7 +303,7 @@ impl<'a> hil::symmetric_encryption::AES<'a, AES128> for Aes<'a> {
         self.registers.ctrl.write(CTRL::MANUAL_OPERATION::CLEAR);
     }
 
-    fn set_client(&'a self, client: &'a dyn symmetric_encryption::Client<'a>) {
+    fn set_client(&self, client: &'a dyn symmetric_encryption::Client<'a>) {
         self.client.set(client);
     }
 
