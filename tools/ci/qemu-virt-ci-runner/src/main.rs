@@ -505,7 +505,7 @@ fn send_file_ymodem(
     let mut reader = rzsz::serial::reader::ModemReader::new(SerialReader { inner: serial }, 16384);
 
     println!("got reader");
-    rzsz::ymodem::ymodem_send(&mut reader, serial_write, &[path])
+    rzsz::ymodem::ymodem_send(&mut reader, serial_write, &[path], true, 0)
         .map(|_bytes_sent| {
             println!("sent {}", _bytes_sent);
         })
