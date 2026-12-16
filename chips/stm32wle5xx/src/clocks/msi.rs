@@ -11,11 +11,11 @@
 //! in progress and documentation comments here describing the usage
 //! will be updated as development continues.
 
-use crate::rcc::Rcc;
+use crate::rcc::{MsiRange, Rcc};
 
 use kernel::ErrorCode;
 
-/// MSI frequency in MHz
+/// Default MSI frequency in MHz (Range 6 = 4 MHz)
 pub const MSI_FREQUENCY_MHZ: usize = 4;
 
 /// Main MSI clock structure
@@ -88,15 +88,44 @@ impl<'a> Msi<'a> {
         self.rcc.is_enabled_msi_clock()
     }
 
+    /// Check whether the MSI clock is ready (stable).
+    pub fn is_ready(&self) -> bool {
+        self.rcc.is_ready_msi_clock()
+    }
+
+    /// Select the MSI clock range (`MSIRANGE`) and switch range control to `RCC_CR.MSIRGSEL`.
+    pub fn set_range(&self, range: MsiRange) {
+        self.rcc.set_msi_range(range);
+    }
+
+    /// Return the currently active MSI clock range.
+    pub fn get_range(&self) -> MsiRange {
+        self.rcc.get_msi_range()
+    }
+
+    /// Set the MSI calibration trimming value (`RCC_ICSCR.MSITRIM`).
+    pub fn set_calibration_trim(&self, trim: u8) {
+        self.rcc.set_msi_trim(trim);
+    }
+
+    /// Get the frequency in Hz of the MSI clock.
+    pub fn get_frequency_hz(&self) -> Option<usize> {
+        if self.is_enabled() {
+            Some(self.get_range().frequency_hz())
+        } else {
+            None
+        }
+    }
+
     /// Get the frequency in MHz of the MSI clock.
     ///
     /// # Returns
     ///
-    /// + [Some]\(frequency_mhz\): if the MSI clock is enabled.
-    /// + [None]: if the MSI clock is disabled.
+    /// + [Some]\(frequency_mhz\): if the MSI clock is enabled and >= 1 MHz.
+    /// + [None]: if the MSI clock is disabled or configured below 1 MHz.
     pub fn get_frequency_mhz(&self) -> Option<usize> {
         if self.is_enabled() {
-            Some(MSI_FREQUENCY_MHZ)
+            self.get_range().frequency_mhz()
         } else {
             None
         }

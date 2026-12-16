@@ -9,8 +9,8 @@ pub trait PllConstants {
     /// PLL minimum frequency in MHz
     const MIN_FREQ_MHZ: usize;
     /// PLL maximum frequency in MHz
-    // All boards support PLL frequencies up to 216MHz
-    const MAX_FREQ_MHZ: usize = 216;
+    // STM32WLE5xx supports PLL/SYSCLK frequencies up to 48 MHz
+    const MAX_FREQ_MHZ: usize = 48;
 }
 
 /// Generic clock constants for a specific chip
@@ -18,8 +18,7 @@ pub trait SystemClockConstants {
     /// Maximum allowed APB1 frequency in MHz
     const APB1_FREQUENCY_LIMIT_MHZ: usize;
     /// Maximum allowed APB2 frequency in MHz
-    // APB2 frequency limit is twice the APB1 frequency limit
-    const APB2_FREQUENCY_LIMIT_MHZ: usize = Self::APB1_FREQUENCY_LIMIT_MHZ << 1;
+    const APB2_FREQUENCY_LIMIT_MHZ: usize;
     /// Maximum allowed system clock frequency in MHz
     const SYS_CLOCK_FREQUENCY_LIMIT_MHZ: usize;
 }

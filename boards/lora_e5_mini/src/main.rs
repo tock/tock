@@ -31,10 +31,15 @@ use kernel::platform::{KernelResources, SyscallDriverLookup};
 use kernel::utilities::single_thread_value::SingleThreadValue;
 use kernel::{create_capability, debug, static_init};
 use stm32wle5jc::chip_specs::Stm32wle5jcSpecs;
-use stm32wle5jc::clocks::msi::MSI_FREQUENCY_MHZ;
+use stm32wle5jc::clocks::Stm32wle5xxClocks;
 use stm32wle5jc::device_signature::Uid64;
 use stm32wle5jc::gpio::{PinId, PortId};
 use stm32wle5jc::interrupt_service::Stm32wle5jcDefaultPeripherals;
+use stm32wle5jc::pwr::VoltageScale;
+use stm32wle5jc::rcc::{
+    AHBPrescaler, APBPrescaler, I2cClockSource, LseDrive, MsiRange, SysClockSource,
+    UsartClockSource, WakeupStopClock,
+};
 use stm32wle5jc::subghz_radio::SubGhzRadioVirtualGpio;
 
 /// Support routines for debugging I/O.
@@ -241,6 +246,69 @@ unsafe fn setup_peripherals(tim2: &stm32wle5jc::tim2::Tim2, subghz_spi: &stm32wl
     cortexm4::nvic::Nvic::new(stm32wle5jc::nvic::RTC_Alarm).enable();
 }
 
+/// Configure system clocks, regulator voltage scaling, oscillators, and peripheral
+/// kernel clock sources to match `ENTS-node-firmware` v2.3.7 (hardware ~v2):
+/// - SYSCLK: MSI Range 6 (4 MHz, default calibration trim 0), PLL disabled (`board.c`)
+/// - Voltage scaling: PWR Range 2 (1.0 V, up to 16 MHz) (`board.c`)
+/// - Bus prescalers: AHB = /1, AHB3 = /1, APB1 = /1, APB2 = /1 (all 4 MHz) (`board.c`)
+/// - Stop wakeup clock: MSI (`sys_app.c`)
+/// - Peripheral kernel clocks (`CCIPR`): `USART1`, `USART2`, and `I2C2` clocked from PCLK (`usart.c`, `i2c.c`)
+/// - LSE: enabled with low drive capability (32.768 kHz, used for RTC); panics if startup fails (`board.c`, `rtc.c`)
+/// - Flash: 0 wait states (`FLASH_LATENCY_0`), instruction/data caches enabled, prefetch disabled
+///   (`stm32wlxx_hal_conf.h`; Flash driver is not yet implemented in `stm32wle5xx`, reset defaults match).
+fn setup_clocks(peripherals: &Stm32wle5jcDefaultPeripherals) {
+    let clocks = peripherals.stm32wle.clocks;
+
+    // Ensure MSI is enabled and explicitly locked to Range 6 (4 MHz) with default trim (0).
+    clocks.msi.enable().expect("Failure enabling MSI clock.");
+    clocks.msi.set_calibration_trim(0);
+    clocks.msi.set_range(MsiRange::Range6);
+
+    // Select MSI as SYSCLK before lowering voltage scaling to Range 2.
+    clocks
+        .set_sys_clock_source(SysClockSource::MSI)
+        .expect("Failure selecting MSI as SYSCLK.");
+
+    if clocks.pll.is_enabled() {
+        clocks.pll.disable().expect("Failure disabling PLL.");
+    }
+
+    // Flash stub: `stm32wle5xx` does not implement a Flash driver yet.
+    // On reset, FLASH_ACR has LATENCY = 0 (0 wait states, valid for <= 6 MHz in VOS Range 2),
+    // ICEN = 1, DCEN = 1, PRFTEN = 0, matching ENTS-node-firmware v2.3.7 HAL_Init/FLASH_LATENCY_0.
+
+    // Set main internal regulator to Voltage Range 2 (1.0 V, low power).
+    clocks
+        .configure_voltage_scaling(VoltageScale::Range2)
+        .expect("Failure setting PWR voltage scaling Range 2.");
+
+    // Configure AHB/APB/AHB3 bus dividers to /1 (4 MHz) and Stop wakeup clock to MSI.
+    clocks
+        .set_ahb_prescaler(AHBPrescaler::DivideBy1)
+        .expect("Failure setting AHB prescaler.");
+    clocks
+        .set_ahb3_prescaler(AHBPrescaler::DivideBy1)
+        .expect("Failure setting AHB3 prescaler.");
+    clocks
+        .set_apb1_prescaler(APBPrescaler::DivideBy1)
+        .expect("Failure setting APB1 prescaler.");
+    clocks
+        .set_apb2_prescaler(APBPrescaler::DivideBy1)
+        .expect("Failure setting APB2 prescaler.");
+    clocks.set_wakeup_stop_clock(WakeupStopClock::MSI);
+
+    // Explicitly route v2 peripherals (USART1, USART2, I2C2) to PCLK per v2.3.7.
+    clocks.set_usart1_clock_source(UsartClockSource::PCLK);
+    clocks.set_usart2_clock_source(UsartClockSource::PCLK);
+    clocks.set_i2c2_clock_source(I2cClockSource::PCLK);
+
+    // Enable backup domain access and start LSE (32.768 kHz) with low drive;
+    // panics if LSE fails to stabilize.
+    clocks
+        .enable_lse(LseDrive::Low)
+        .expect("Failure enabling LSE clock.");
+}
+
 /// Statically initialize the core peripherals for the chip.
 ///
 /// This is in a separate, inline(never) function so that its stack frame is
@@ -248,7 +316,6 @@ unsafe fn setup_peripherals(tim2: &stm32wle5jc::tim2::Tim2, subghz_spi: &stm32wl
 /// these static_inits is wasted.
 #[inline(never)]
 unsafe fn create_peripherals() -> &'static mut Stm32wle5jcDefaultPeripherals<'static> {
-    // We use the default MSI 4Mhz clock
     let rcc = static_init!(stm32wle5jc::rcc::Rcc, stm32wle5jc::rcc::Rcc::new());
 
     let clocks = static_init!(
@@ -296,6 +363,7 @@ pub unsafe fn main() {
 
     let peripherals = create_peripherals();
     peripherals.init();
+    setup_clocks(peripherals);
     let base_peripherals = &peripherals.stm32wle;
 
     // Create an array to hold process references.
@@ -688,7 +756,7 @@ pub unsafe fn main() {
     let lora_e5_mini = LoraE5Mini {
         scheduler,
         systick: cortexm4::systick::SysTick::new_with_calibration(
-            (MSI_FREQUENCY_MHZ * 1_000_000) as u32,
+            base_peripherals.clocks.get_ahb_frequency() as u32,
         ),
         #[cfg(feature = "process-console")]
         console,

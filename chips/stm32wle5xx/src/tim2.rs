@@ -337,14 +337,15 @@ impl<'a> Tim2<'a> {
 
     // starts the timer
     fn start_counter(&self) {
-        // TIM2 uses PCLK1. By default PCLK1 uses HSI running at 8Mhz.
-        // Before calling set_alarm, we assume clock to TIM2 has been
-        // enabled.
+        // TIM2 uses PCLK1/TIM2CLK (4 MHz with MSI Range 6 and APB1 divide-by-1).
+        // Before calling set_alarm, we assume clock to TIM2 has been enabled.
+        let tim_clk_hz = self.clock.0.get_frequency();
+        let psc = (tim_clk_hz / 16_000).saturating_sub(1);
 
         self.registers.arr.set(0xFFFF_FFFF - 1);
-        // Prescale 8Mhz to 16Khz, by dividing it by 500. We need set EGR.UG
-        // in order for the prescale value to become active.
-        self.registers.psc.set((249 - 1) as u32);
+        // Prescale TIM2CLK to 16 kHz (PSC divides by PSC + 1, so 4 MHz / 250 = 16 kHz).
+        // Set EGR.UG so the prescaler value becomes active immediately.
+        self.registers.psc.set(psc);
         self.registers.egr.write(EGR::UG::SET);
         self.registers.cr1.modify(CR1::CEN::SET);
     }

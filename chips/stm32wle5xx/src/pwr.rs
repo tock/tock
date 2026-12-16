@@ -9,6 +9,16 @@
 use kernel::utilities::registers::interfaces::{ReadWriteable, Readable};
 use kernel::utilities::registers::{register_bitfields, ReadWrite, WriteOnly};
 use kernel::utilities::StaticRef;
+use kernel::ErrorCode;
+
+/// Main internal regulator voltage scaling range.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum VoltageScale {
+    /// Range 1: 1.2 V typical, system clock up to 48 MHz.
+    Range1 = 0b01,
+    /// Range 2: 1.0 V typical, system clock up to 16 MHz.
+    Range2 = 0b10,
+}
 
 const PWR: StaticRef<PwrRegisters> = unsafe { StaticRef::new(0x5800_0400 as *const _) };
 
@@ -107,6 +117,43 @@ impl Pwr {
     /// Check if backup domain write access is enabled
     pub fn is_backup_domain_access_enabled(&self) -> bool {
         self.registers.cr1.is_set(CR1::DBP)
+    }
+
+    /// Return the currently configured regulator voltage scaling range.
+    pub fn get_voltage_scaling(&self) -> Option<VoltageScale> {
+        match self.registers.cr1.read(CR1::VOS) {
+            0b01 => Some(VoltageScale::Range1),
+            0b10 => Some(VoltageScale::Range2),
+            _ => None,
+        }
+    }
+
+    /// Configure the main internal regulator voltage scaling range.
+    ///
+    /// When moving from `Range1` to `Range2`, the caller must ensure SYSCLK is
+    /// already at or below 16 MHz.
+    pub fn set_voltage_scaling(&self, scale: VoltageScale) -> Result<(), ErrorCode> {
+        if self.get_voltage_scaling() == Some(scale) {
+            return Ok(());
+        }
+
+        match scale {
+            VoltageScale::Range1 => {
+                self.registers.cr1.modify(CR1::VOS::Range1);
+                let _ = self.registers.cr1.read(CR1::VOS);
+                for _ in 0..10_000 {
+                    if !self.registers.sr2.is_set(SR2::VOSF) {
+                        return Ok(());
+                    }
+                }
+                Err(ErrorCode::BUSY)
+            }
+            VoltageScale::Range2 => {
+                self.registers.cr1.modify(CR1::VOS::Range2);
+                let _ = self.registers.cr1.read(CR1::VOS);
+                Ok(())
+            }
+        }
     }
 
     pub fn is_rfbusys(&self) -> bool {

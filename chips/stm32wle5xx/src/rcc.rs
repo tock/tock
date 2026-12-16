@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2025.
 
-use kernel::utilities::registers::interfaces::{ReadWriteable, Readable};
+use kernel::utilities::registers::interfaces::{ReadWriteable, Readable, Writeable};
 use kernel::utilities::registers::{register_bitfields, ReadWrite};
 use kernel::utilities::StaticRef;
 
@@ -59,9 +59,11 @@ struct RccRegisters {
     _reserved5: [u8; 4],
     bdcr: ReadWrite<u32, BDCR::Register>,
     csr: ReadWrite<u32, CSR::Register>,
-    _reserved6: [u8; 14], // TODO: confirm that this offset is correct
+    _reserved6: [u32; 28],
     extcfgr: ReadWrite<u32, EXTCFGR::Register>,
 }
+
+const _: () = assert!(core::mem::offset_of!(RccRegisters, extcfgr) == 0x108);
 
 register_bitfields![u32,
     CR [
@@ -159,7 +161,10 @@ register_bitfields![u32,
         /// HCLK1 prescaler flag (CPU, AHB1, and AHB2)
         HPREF OFFSET(16) NUMBITS(1) [],
         /// Wake-up from Stop and CSS backup clock selection
-        STOPWUICK OFFSET(15) NUMBITS(1) [],
+        STOPWUCK OFFSET(15) NUMBITS(1) [
+            MSI = 0,
+            HSI16 = 1,
+        ],
         /// PCLK2 high-speed prescaler (APB2)
         PPRE2 OFFSET(13) NUMBITS(3) [],
         /// PCLK1 low-speed prescaler (APB1)
@@ -735,10 +740,61 @@ pub struct Rcc {
     registers: StaticRef<RccRegisters>,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum RtcClockSource {
     LSI,
     LSE,
     HSERTC,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum WakeupStopClock {
+    MSI = 0,
+    HSI16 = 1,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum MsiRange {
+    Range0 = 0b0000,
+    Range1 = 0b0001,
+    Range2 = 0b0010,
+    Range3 = 0b0011,
+    Range4 = 0b0100,
+    Range5 = 0b0101,
+    Range6 = 0b0110,
+    Range7 = 0b0111,
+    Range8 = 0b1000,
+    Range9 = 0b1001,
+    Range10 = 0b1010,
+    Range11 = 0b1011,
+}
+
+impl MsiRange {
+    pub const fn frequency_hz(self) -> usize {
+        match self {
+            MsiRange::Range0 => 100_000,
+            MsiRange::Range1 => 200_000,
+            MsiRange::Range2 => 400_000,
+            MsiRange::Range3 => 800_000,
+            MsiRange::Range4 => 1_000_000,
+            MsiRange::Range5 => 2_000_000,
+            MsiRange::Range6 => 4_000_000,
+            MsiRange::Range7 => 8_000_000,
+            MsiRange::Range8 => 16_000_000,
+            MsiRange::Range9 => 24_000_000,
+            MsiRange::Range10 => 32_000_000,
+            MsiRange::Range11 => 48_000_000,
+        }
+    }
+
+    pub const fn frequency_mhz(self) -> Option<usize> {
+        let hz = self.frequency_hz();
+        if hz >= 1_000_000 {
+            Some(hz / 1_000_000)
+        } else {
+            None
+        }
+    }
 }
 
 pub(crate) const DEFAULT_PLLM_VALUE: PLLMDivider = PLLMDivider::DivideBy2;
@@ -747,17 +803,13 @@ pub(crate) const DEFAULT_PLLP_VALUE: PLLPDivider = PLLPDivider::DivideBy8;
 pub(crate) const DEFAULT_PLLQ_VALUE: PLLQDivider = PLLQDivider::DivideBy8;
 
 impl Rcc {
-    pub fn new() -> Self {
-        let rcc = Self {
-            registers: RCC_BASE,
-        };
-        rcc.init();
-        rcc
-    }
+    /// Loop timeout (~4-6 s at 4 MHz) matching ST HAL's 5 s LSE startup allowance.
+    const LSE_READY_TIMEOUT: usize = 4_000_000;
 
-    // Some clocks need to be initialized before use
-    fn init(&self) {
-        self.init_pll_clock();
+    pub fn new() -> Self {
+        Self {
+            registers: RCC_BASE,
+        }
     }
 
     // Init the PLL clock.
@@ -779,7 +831,8 @@ impl Rcc {
     //   + 8MHz PLL input frequency: 16 MHz / PLLM (PLLM=2)
     //   + 224MHz VCO output frequency: (8MHz) X PLLN (PLLN=28)
     //   + 28MHz freq_PLLQ & freq_PLLR & freq_PLLP: (224 MHz) / PLLQ (PLLQ=PLLR=8)
-    fn init_pll_clock(&self) {
+    #[allow(dead_code)]
+    pub(crate) fn init_pll_clock(&self) {
         self.set_pll_clocks_source(PllSource::HSI);
         self.set_pll_clocks_m_divider(PLLMDivider::DivideBy2);
         self.set_pll_clock_n_multiplier(PLLN_MULTIPLY_28);
@@ -841,6 +894,39 @@ impl Rcc {
 
     pub(crate) fn is_ready_msi_clock(&self) -> bool {
         self.registers.cr.is_set(CR::MSIRDY)
+    }
+
+    pub(crate) fn set_msi_range(&self, range: MsiRange) {
+        self.registers.cr.modify(CR::MSIRGSEL::SET);
+        self.registers.cr.modify(CR::MSIRANGE.val(range as u32));
+    }
+
+    pub(crate) fn get_msi_range(&self) -> MsiRange {
+        let raw = if self.registers.cr.is_set(CR::MSIRGSEL) {
+            self.registers.cr.read(CR::MSIRANGE)
+        } else {
+            self.registers.csr.read(CSR::MSISRANGE)
+        };
+
+        match raw {
+            0b0000 => MsiRange::Range0,
+            0b0001 => MsiRange::Range1,
+            0b0010 => MsiRange::Range2,
+            0b0011 => MsiRange::Range3,
+            0b0100 => MsiRange::Range4,
+            0b0101 => MsiRange::Range5,
+            0b0110 => MsiRange::Range6,
+            0b0111 => MsiRange::Range7,
+            0b1000 => MsiRange::Range8,
+            0b1001 => MsiRange::Range9,
+            0b1010 => MsiRange::Range10,
+            0b1011 => MsiRange::Range11,
+            _ => MsiRange::Range6,
+        }
+    }
+
+    pub(crate) fn set_msi_trim(&self, trim: u8) {
+        self.registers.icsr.modify(ICSCR::MSITRIM.val(trim as u32));
     }
 
     /* HSI clock */
@@ -1073,11 +1159,110 @@ impl Rcc {
         }
     }
 
-    pub(crate) fn get_apb3_prescaler(&self) -> APBPrescaler {
-        // From RM0461 6.2.13:
-        // The SUBGHZSPI_SCK frequency is obtained by PCLK3 divided
-        // by two. The SUBGHZSPI_SCK clock maximum speed must not exceed 16 MHz.
-        APBPrescaler::DivideBy2
+    /* AHB3 prescaler (HCLK3, also clocks PCLK3 / SUBGHZSPI 1:1 with HCLK3) */
+    pub(crate) fn set_ahb3_prescaler(&self, ahb3_prescaler: AHBPrescaler) {
+        self.registers
+            .extcfgr
+            .modify(EXTCFGR::SHDHPRE.val(ahb3_prescaler as u32));
+    }
+
+    pub(crate) fn get_ahb3_prescaler(&self) -> AHBPrescaler {
+        match self.registers.extcfgr.read(EXTCFGR::SHDHPRE) {
+            0b1000 => AHBPrescaler::DivideBy2,
+            0b1001 => AHBPrescaler::DivideBy4,
+            0b1010 => AHBPrescaler::DivideBy8,
+            0b1011 => AHBPrescaler::DivideBy16,
+            0b1100 => AHBPrescaler::DivideBy64,
+            0b1101 => AHBPrescaler::DivideBy128,
+            0b1110 => AHBPrescaler::DivideBy256,
+            0b1111 => AHBPrescaler::DivideBy512,
+            _ => AHBPrescaler::DivideBy1,
+        }
+    }
+
+    pub(crate) fn is_ready_ahb3_prescaler(&self) -> bool {
+        self.registers.extcfgr.is_set(EXTCFGR::SHDHPREF)
+    }
+
+    pub(crate) fn set_wakeup_stop_clock(&self, source: WakeupStopClock) {
+        self.registers
+            .cfgr
+            .modify(CFGR::STOPWUCK.val(source as u32));
+    }
+
+    pub(crate) fn get_wakeup_stop_clock(&self) -> WakeupStopClock {
+        match self.registers.cfgr.read(CFGR::STOPWUCK) {
+            0 => WakeupStopClock::MSI,
+            _ => WakeupStopClock::HSI16,
+        }
+    }
+
+    fn decode_i2c_clock_source(raw: u32) -> I2cClockSource {
+        match raw {
+            0b00 => I2cClockSource::PCLK,
+            0b01 => I2cClockSource::SYSCLK,
+            0b10 => I2cClockSource::HSI16,
+            _ => I2cClockSource::PCLK,
+        }
+    }
+
+    fn decode_usart_clock_source(raw: u32) -> UsartClockSource {
+        match raw {
+            0b00 => UsartClockSource::PCLK,
+            0b01 => UsartClockSource::SYSCLK,
+            0b10 => UsartClockSource::HSI16,
+            _ => UsartClockSource::LSE,
+        }
+    }
+
+    pub(crate) fn set_i2c1_clock_source(&self, source: I2cClockSource) {
+        self.registers
+            .ccipr
+            .modify(CCIPR::I2C1SEL.val(source as u32));
+    }
+
+    pub(crate) fn get_i2c1_clock_source(&self) -> I2cClockSource {
+        Self::decode_i2c_clock_source(self.registers.ccipr.read(CCIPR::I2C1SEL))
+    }
+
+    pub(crate) fn set_i2c2_clock_source(&self, source: I2cClockSource) {
+        self.registers
+            .ccipr
+            .modify(CCIPR::I2C2SEL.val(source as u32));
+    }
+
+    pub(crate) fn get_i2c2_clock_source(&self) -> I2cClockSource {
+        Self::decode_i2c_clock_source(self.registers.ccipr.read(CCIPR::I2C2SEL))
+    }
+
+    pub(crate) fn set_i2c3_clock_source(&self, source: I2cClockSource) {
+        self.registers
+            .ccipr
+            .modify(CCIPR::I2C3SEL.val(source as u32));
+    }
+
+    pub(crate) fn get_i2c3_clock_source(&self) -> I2cClockSource {
+        Self::decode_i2c_clock_source(self.registers.ccipr.read(CCIPR::I2C3SEL))
+    }
+
+    pub(crate) fn set_usart1_clock_source(&self, source: UsartClockSource) {
+        self.registers
+            .ccipr
+            .modify(CCIPR::USART1SEL.val(source as u32));
+    }
+
+    pub(crate) fn get_usart1_clock_source(&self) -> UsartClockSource {
+        Self::decode_usart_clock_source(self.registers.ccipr.read(CCIPR::USART1SEL))
+    }
+
+    pub(crate) fn set_usart2_clock_source(&self, source: UsartClockSource) {
+        self.registers
+            .ccipr
+            .modify(CCIPR::USART2SEL.val(source as u32));
+    }
+
+    pub(crate) fn get_usart2_clock_source(&self) -> UsartClockSource {
+        Self::decode_usart_clock_source(self.registers.ccipr.read(CCIPR::USART2SEL))
     }
 
     pub(crate) fn set_mco1_clock_source(&self, source: MCOSource) {
@@ -1437,6 +1622,63 @@ impl Rcc {
         self.registers.bdcr.modify(BDCR::LSEDRV.val(drive as u32));
     }
 
+    /// Enable the LSE system clock propagation (LSESYSEN)
+    pub fn enable_lsesys_clock(&self) {
+        self.registers.bdcr.modify(BDCR::LSESYSEN::SET);
+    }
+
+    /// Check if the LSE system clock propagation is enabled
+    pub fn is_enabled_lsesys_clock(&self) -> bool {
+        self.registers.bdcr.is_set(BDCR::LSESYSEN)
+    }
+
+    /// Check if the LSE system clock is ready
+    pub fn is_ready_lsesys_clock(&self) -> bool {
+        self.registers.bdcr.is_set(BDCR::LSESYSRDY)
+    }
+
+    fn wait_until(&self, predicate: impl Fn() -> bool, timeout: usize, err_msg: &str) {
+        let mut counter = timeout;
+        while counter > 0 && !predicate() {
+            counter -= 1;
+        }
+        if counter == 0 {
+            panic!("{}", err_msg);
+        }
+    }
+
+    fn wait_for_lse_ready(&self) {
+        if self.is_enabled_lse_clock() {
+            self.wait_until(
+                || self.is_ready_lse_clock(),
+                Self::LSE_READY_TIMEOUT,
+                "Unable to activate LSE clock",
+            );
+        }
+        if self.is_enabled_lsesys_clock() {
+            self.wait_until(
+                || self.is_ready_lsesys_clock(),
+                Self::LSE_READY_TIMEOUT,
+                "Unable to activate LSE system clock",
+            );
+        }
+    }
+
+    /// Enable LSE (with `drive` if not yet running) and wait for `LSERDY` and `LSESYSRDY`.
+    ///
+    /// Backup domain write access (`PWR_CR1.DBP`) must already be enabled.
+    /// Panics if LSE fails to stabilize within `LSE_READY_TIMEOUT`.
+    pub fn enable_lse_clock_and_wait(&self, drive: LseDrive) {
+        if !self.is_enabled_lse_clock() {
+            self.set_lse_drive(drive);
+            self.enable_lse_clock();
+        }
+        if !self.is_enabled_lsesys_clock() {
+            self.enable_lsesys_clock();
+        }
+        self.wait_for_lse_ready();
+    }
+
     // -------------------------------------------------------------------------
     // RTC Kernel Clock
     // -------------------------------------------------------------------------
@@ -1455,8 +1697,10 @@ impl Rcc {
     /// 1. Enables the RTC APB clock for register access
     /// 2. Enables the appropriate clock source (LSI, LSE, or HSE/32)
     /// 3. Waits for the clock source to be ready
-    /// 4. Selects the clock source for RTC
-    /// 5. Enables the RTC kernel clock
+    /// 4. Resets the backup domain (preserving other BDCR bits) if switching
+    ///    away from a previously locked RTC clock source
+    /// 5. Selects the clock source for RTC
+    /// 6. Enables the RTC kernel clock
     ///
     /// # Arguments
     /// * `source` - The clock source to use for RTC
@@ -1473,21 +1717,24 @@ impl Rcc {
                 }
             }
             RtcClockSource::LSE => {
-                self.enable_lse_clock();
-                // Wait for LSE to be ready with timeout
-                let mut counter = 100_000; // LSE takes longer to stabilize
-                while counter > 0 && !self.is_ready_lse_clock() {
-                    counter -= 1;
-                }
-                if counter == 0 {
-                    panic!("Unable to activate LSE clock for RTC");
-                }
+                self.enable_lse_clock_and_wait(LseDrive::Low);
             }
             RtcClockSource::HSERTC => {
                 // HSE should already be enabled if using HSE/32 for RTC
                 if !self.is_ready_hse_clock() {
                     panic!("HSE clock not ready for RTC");
                 }
+            }
+        }
+
+        // RTCSEL is write-once in the backup domain across resets; reset BDCR
+        // while preserving other BDCR configuration if changing from an existing source.
+        if let Some(current_source) = self.get_rtc_clock_source() {
+            if current_source != source {
+                let saved_bdcr = self.registers.bdcr.get() & !((0b11 << 8) | (1 << 16));
+                self.backup_domain_reset();
+                self.registers.bdcr.set(saved_bdcr);
+                self.wait_for_lse_ready();
             }
         }
 
@@ -1535,7 +1782,25 @@ impl Rcc {
     }
 }
 
+/// Peripheral kernel clock source for I2C1/2/3 (`RCC_CCIPR.I2CxSEL`)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum I2cClockSource {
+    PCLK = 0b00,
+    SYSCLK = 0b01,
+    HSI16 = 0b10,
+}
+
+/// Peripheral kernel clock source for USART1/2 (`RCC_CCIPR.USARTxSEL`)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum UsartClockSource {
+    PCLK = 0b00,
+    SYSCLK = 0b01,
+    HSI16 = 0b10,
+    LSE = 0b11,
+}
+
 /// LSE oscillator drive capability
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum LseDrive {
     Low = 0b00,
     MediumLow = 0b01,

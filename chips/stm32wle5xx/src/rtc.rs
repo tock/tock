@@ -715,8 +715,8 @@ pub enum WakeupClockSource {
     CkSpreExtended,
 }
 
-/// Default prescaler values for LSI clock (~32 kHz)
-/// f_ck_spre = 32000 / ((127 + 1) × (255 + 1)) = 32000 / 32768 ≈ 1 Hz
+/// Default prescaler values for LSE clock (32.768 kHz)
+/// f_ck_spre = 32768 / ((127 + 1) × (255 + 1)) = 32768 / 32768 = 1 Hz
 pub const PREDIV_A_DEFAULT: u8 = 127;
 pub const PREDIV_S_DEFAULT: u16 = 255;
 
@@ -916,11 +916,11 @@ impl ClockInterface for RtcClock<'_> {
 
     /// Enable the RTC kernel clock
     ///
-    /// This method enables the RTC kernel clock using the LSI clock source
-    /// by default. The LSI oscillator will be enabled and stabilized before
+    /// This method enables the RTC kernel clock using the LSE clock source
+    /// by default. The LSE oscillator will be enabled and stabilized before
     /// the RTC clock is enabled.
     ///
-    /// Note: To use a different clock source (LSE or HSE/32), use the
+    /// Note: To use a different clock source (LSI or HSE/32), use the
     /// RCC methods directly.
     fn enable(&self) {
         self.0.enable();
@@ -1076,12 +1076,12 @@ impl<'a> Rtc<'a> {
     /// Initialize the RTC peripheral with default settings
     ///
     /// This method performs the complete RTC initialization sequence:
-    /// 1. Enables the RTC clock (using LSI clock source by default)
+    /// 1. Enables the RTC clock (using LSE clock source by default)
     /// 2. Configures the prescaler for 1 Hz calendar clock
     /// 3. Sets the initial date/time to the RTC epoch (2000-01-01 00:00:00)
     ///
     /// - The prescaler formula is: f_ck_spre = f_rtcclk / ((PREDIV_A + 1) × (PREDIV_S + 1))
-    /// - For LSI (~32 kHz): PREDIV_A = 127, PREDIV_S = 255 → ~1 Hz
+    /// - For LSE (32.768 kHz): PREDIV_A = 127, PREDIV_S = 255 → 1 Hz
     ///
     /// # Returns
     ///
@@ -1106,8 +1106,8 @@ impl<'a> Rtc<'a> {
         }
 
         // Configure prescaler for 1 Hz calendar clock
-        // For LSI (~32 kHz): PREDIV_A = 127, PREDIV_S = 255
-        // f_ck_spre = 32000 / ((127 + 1) × (255 + 1)) = 32000 / 32768 ≈ 1 Hz
+        // For LSE (32.768 kHz): PREDIV_A = 127, PREDIV_S = 255
+        // f_ck_spre = 32768 / ((127 + 1) × (255 + 1)) = 32768 / 32768 = 1 Hz
         self.registers.prer.modify(
             PRER::PREDIV_A.val(PREDIV_A_DEFAULT as u32)
                 + PRER::PREDIV_S.val(PREDIV_S_DEFAULT as u32),

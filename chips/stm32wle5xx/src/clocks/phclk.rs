@@ -11,8 +11,9 @@
 //! in progress and documentation comments here describing the usage
 //! will be updated as development continues.
 
+use crate::clocks::hsi::HSI_FREQUENCY_MHZ;
 use crate::clocks::Stm32wle5xxClocks;
-use crate::rcc::{APBPrescaler, RtcClockSource};
+use crate::rcc::{APBPrescaler, I2cClockSource, RtcClockSource, UsartClockSource};
 use kernel::platform::chip::ClockInterface;
 
 pub struct PeripheralClock<'a> {
@@ -97,37 +98,83 @@ impl<'a> PeripheralClock<'a> {
         #[inline(always)]
         fn tim_freq(hclk_freq: usize, prescaler: APBPrescaler) -> usize {
             match prescaler {
-                APBPrescaler::DivideBy1 | APBPrescaler::DivideBy2 | APBPrescaler::DivideBy4 => {
-                    hclk_freq
-                }
-                _ => hclk_freq / usize::from(prescaler) * 4,
+                APBPrescaler::DivideBy1 => hclk_freq,
+                _ => (hclk_freq / usize::from(prescaler)) * 2,
             }
         }
+        #[inline(always)]
+        fn resolve_i2c_freq(
+            source: I2cClockSource,
+            pclk_freq: usize,
+            sys_clk_freq: usize,
+        ) -> usize {
+            match source {
+                I2cClockSource::PCLK => pclk_freq,
+                I2cClockSource::SYSCLK => sys_clk_freq,
+                I2cClockSource::HSI16 => HSI_FREQUENCY_MHZ * 1_000_000,
+            }
+        }
+        #[inline(always)]
+        fn resolve_usart_freq(
+            source: UsartClockSource,
+            pclk_freq: usize,
+            sys_clk_freq: usize,
+        ) -> usize {
+            match source {
+                UsartClockSource::PCLK => pclk_freq,
+                UsartClockSource::SYSCLK => sys_clk_freq,
+                UsartClockSource::HSI16 => HSI_FREQUENCY_MHZ * 1_000_000,
+                UsartClockSource::LSE => 32_768,
+            }
+        }
+
         let rcc = self.clocks.get_rcc();
         let hclk_freq = self.clocks.get_ahb_frequency();
+        let sys_clk_freq = self.clocks.get_sys_clock_frequency();
         match self.clock {
-            PeripheralClockType::AHB1(_)
-            | PeripheralClockType::AHB2(_)
-            | PeripheralClockType::AHB3(_) => hclk_freq as u32,
+            PeripheralClockType::AHB1(_) | PeripheralClockType::AHB2(_) => hclk_freq as u32,
+            PeripheralClockType::AHB3(_) | PeripheralClockType::APB3(PCLK3::SUBGHZSPI) => {
+                self.clocks.get_ahb3_frequency() as u32
+            }
             PeripheralClockType::APB1(ref v) => {
-                let prescaler = rcc.get_apb1_prescaler();
+                let pclk1_freq = hclk_freq / usize::from(rcc.get_apb1_prescaler());
                 match v {
-                    PCLK1::TIM2 => tim_freq(hclk_freq, prescaler) as u32,
-                    _ => (hclk_freq / usize::from(prescaler)) as u32,
+                    PCLK1::TIM2 => tim_freq(hclk_freq, rcc.get_apb1_prescaler()) as u32,
+                    PCLK1::USART2 => {
+                        resolve_usart_freq(rcc.get_usart2_clock_source(), pclk1_freq, sys_clk_freq)
+                            as u32
+                    }
+                    PCLK1::I2C1 => {
+                        resolve_i2c_freq(rcc.get_i2c1_clock_source(), pclk1_freq, sys_clk_freq)
+                            as u32
+                    }
+                    PCLK1::I2C2 => {
+                        resolve_i2c_freq(rcc.get_i2c2_clock_source(), pclk1_freq, sys_clk_freq)
+                            as u32
+                    }
+                    PCLK1::I2C3 => {
+                        resolve_i2c_freq(rcc.get_i2c3_clock_source(), pclk1_freq, sys_clk_freq)
+                            as u32
+                    }
+                    _ => pclk1_freq as u32,
                 }
             }
-            PeripheralClockType::APB2(_) => {
-                let prescaler = rcc.get_apb2_prescaler();
-                (hclk_freq / usize::from(prescaler)) as u32
-            }
-            //TODO: implement clock frequency retrieval for RTC and PWR peripherals
-            PeripheralClockType::RTC => todo!(),
-            PeripheralClockType::APB3(ref v) => {
-                let prescaler = rcc.get_apb3_prescaler();
+            PeripheralClockType::APB2(ref v) => {
+                let pclk2_freq = hclk_freq / usize::from(rcc.get_apb2_prescaler());
                 match v {
-                    PCLK3::SUBGHZSPI => (hclk_freq / usize::from(prescaler)) as u32,
+                    PCLK2::USART1 => {
+                        resolve_usart_freq(rcc.get_usart1_clock_source(), pclk2_freq, sys_clk_freq)
+                            as u32
+                    }
+                    _ => pclk2_freq as u32,
                 }
             }
+            PeripheralClockType::RTC => match rcc.get_rtc_clock_source() {
+                Some(RtcClockSource::LSE) => 32_768,
+                Some(RtcClockSource::LSI) => 32_000,
+                Some(RtcClockSource::HSERTC) => 1_000_000,
+                None => 0,
+            },
         }
     }
 }
@@ -238,12 +285,15 @@ impl ClockInterface for PeripheralClock<'_> {
                     rcc.enable_tim2_clock();
                 }
                 PCLK1::USART2 => {
+                    rcc.set_usart2_clock_source(UsartClockSource::PCLK);
                     rcc.enable_usart2_clock();
                 }
                 PCLK1::I2C1 => {
+                    rcc.set_i2c1_clock_source(I2cClockSource::PCLK);
                     rcc.enable_i2c1_clock();
                 }
                 PCLK1::I2C2 => {
+                    rcc.set_i2c2_clock_source(I2cClockSource::PCLK);
                     rcc.enable_i2c2_clock();
                 }
                 PCLK1::DAC => {
@@ -271,11 +321,15 @@ impl ClockInterface for PeripheralClock<'_> {
                     unimplemented!()
                 }
                 PCLK1::I2C3 => {
+                    rcc.set_i2c3_clock_source(I2cClockSource::PCLK);
                     unimplemented!()
                 }
             },
             PeripheralClockType::APB2(ref v) => match v {
-                PCLK2::USART1 => rcc.enable_usart1_clock(),
+                PCLK2::USART1 => {
+                    rcc.set_usart1_clock_source(UsartClockSource::PCLK);
+                    rcc.enable_usart1_clock();
+                }
                 PCLK2::SPI1 => rcc.enable_spi1_clock(),
                 PCLK2::ADC => {
                     rcc.enable_adc1_clock();
@@ -290,7 +344,7 @@ impl ClockInterface for PeripheralClock<'_> {
                     unimplemented!()
                 }
             },
-            PeripheralClockType::RTC => rcc.enable_rtc_clock(RtcClockSource::LSI),
+            PeripheralClockType::RTC => rcc.enable_rtc_clock(RtcClockSource::LSE),
             PeripheralClockType::APB3(ref v) => match v {
                 PCLK3::SUBGHZSPI => rcc.enable_subghzspi_clock(),
             },

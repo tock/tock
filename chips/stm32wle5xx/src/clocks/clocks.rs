@@ -17,20 +17,27 @@ use crate::clocks::hsi::Hsi;
 use crate::clocks::hsi::HSI_FREQUENCY_MHZ;
 use crate::clocks::msi::Msi;
 use crate::clocks::pll::Pll;
+use crate::pwr::{Pwr, VoltageScale};
 
 use crate::rcc::AHBPrescaler;
 use crate::rcc::APBPrescaler;
+use crate::rcc::I2cClockSource;
+use crate::rcc::LseDrive;
 use crate::rcc::MCODivider;
 use crate::rcc::MCOSource;
 use crate::rcc::PllSource;
 use crate::rcc::Rcc;
 use crate::rcc::SysClockSource;
+use crate::rcc::UsartClockSource;
+use crate::rcc::WakeupStopClock;
 
+use kernel::utilities::cells::OptionalCell;
 use kernel::ErrorCode;
 
 /// Main struct for configuring on-board clocks.
 pub struct Clocks<'a, ChipSpecs> {
     rcc: &'a Rcc,
+    pwr: OptionalCell<&'a Pwr>,
     /// MSI
     pub msi: Msi<'a>,
     /// High speed internal clock
@@ -46,6 +53,7 @@ impl<'a, ChipSpecs: ChipSpecsTrait> Clocks<'a, ChipSpecs> {
     pub fn new(rcc: &'a Rcc) -> Self {
         Self {
             rcc,
+            pwr: OptionalCell::empty(),
             msi: Msi::new(rcc),
             hsi: Hsi::new(rcc),
             hse: Hse::new(rcc),
@@ -53,10 +61,13 @@ impl<'a, ChipSpecs: ChipSpecsTrait> Clocks<'a, ChipSpecs> {
         }
     }
 
-    // This method should be called when the dependencies are resolved
-    // pub(crate) fn set_flash(&self, flash: &'a Flash<ChipSpecs>) {
-    //     self.flash.set(flash);
-    // }
+    pub(crate) fn set_pwr(&self, pwr: &'a Pwr) {
+        self.pwr.set(pwr);
+    }
+
+    // Flash wait-state / cache configuration (FLASH_ACR) is not implemented in stm32wle5xx yet;
+    // when added, wire Flash here (via set_flash) and match ENTS-node-firmware v2.3.7
+    // (`HAL_Init` / `FLASH_LATENCY_0`: 0 WS for HCLK3 <= 6 MHz in VOS Range 2, ICEN=1, DCEN=1, PRFTEN=0).
 
     /// Set the AHB prescaler
     ///
@@ -93,6 +104,86 @@ impl<'a, ChipSpecs: ChipSpecsTrait> Clocks<'a, ChipSpecs> {
     /// Get the current configured AHB prescaler
     pub fn get_ahb_prescaler(&self) -> AHBPrescaler {
         self.rcc.get_ahb_prescaler()
+    }
+
+    /// Set the AHB3 prescaler (`RCC_EXTCFGR.SHDHPRE`, shared with Flash / SRAM / SubGHz).
+    pub fn set_ahb3_prescaler(&self, prescaler: AHBPrescaler) -> Result<(), ErrorCode> {
+        self.rcc.set_ahb3_prescaler(prescaler);
+
+        for _ in 0..16 {
+            if self.rcc.get_ahb3_prescaler() == prescaler && self.rcc.is_ready_ahb3_prescaler() {
+                return Ok(());
+            }
+        }
+
+        Err(ErrorCode::BUSY)
+    }
+
+    /// Get the current configured AHB3 prescaler (`RCC_EXTCFGR.SHDHPRE`).
+    pub fn get_ahb3_prescaler(&self) -> AHBPrescaler {
+        self.rcc.get_ahb3_prescaler()
+    }
+
+    /// Get the frequency of AHB3 (`HCLK3`) in Hz.
+    pub fn get_ahb3_frequency_hz(&self) -> usize {
+        let divider: usize = self.get_ahb3_prescaler().into();
+        self.get_sys_clock_frequency_hz() / divider
+    }
+
+    /// Get the frequency of AHB3 (`HCLK3`) in MHz.
+    pub fn get_ahb3_frequency_mhz(&self) -> usize {
+        self.get_ahb3_frequency_hz() / 1_000_000
+    }
+
+    /// Set the system clock selected when waking up from Stop mode (`RCC_CFGR.STOPWUCK`).
+    pub fn set_wakeup_stop_clock(&self, source: WakeupStopClock) {
+        self.rcc.set_wakeup_stop_clock(source);
+    }
+
+    /// Get the system clock selected when waking up from Stop mode (`RCC_CFGR.STOPWUCK`).
+    pub fn get_wakeup_stop_clock(&self) -> WakeupStopClock {
+        self.rcc.get_wakeup_stop_clock()
+    }
+
+    /// Select the kernel clock source for I2C2 (`RCC_CCIPR.I2C2SEL`).
+    pub fn set_i2c2_clock_source(&self, source: I2cClockSource) {
+        self.rcc.set_i2c2_clock_source(source);
+    }
+
+    /// Select the kernel clock source for USART1 (`RCC_CCIPR.USART1SEL`).
+    pub fn set_usart1_clock_source(&self, source: UsartClockSource) {
+        self.rcc.set_usart1_clock_source(source);
+    }
+
+    /// Select the kernel clock source for USART2 (`RCC_CCIPR.USART2SEL`).
+    pub fn set_usart2_clock_source(&self, source: UsartClockSource) {
+        self.rcc.set_usart2_clock_source(source);
+    }
+
+    /// Configure the main internal regulator voltage scaling range.
+    ///
+    /// Returns [`ErrorCode::FAIL`] if transitioning to `Range2` while SYSCLK > 16 MHz
+    /// or if `pwr` has not been linked.
+    pub fn configure_voltage_scaling(&self, scale: VoltageScale) -> Result<(), ErrorCode> {
+        let Some(pwr) = self.pwr.get() else {
+            return Err(ErrorCode::FAIL);
+        };
+        if scale == VoltageScale::Range2 && self.get_sys_clock_frequency_hz() > 16_000_000 {
+            return Err(ErrorCode::FAIL);
+        }
+        pwr.set_voltage_scaling(scale)
+    }
+
+    /// Enable backup domain access, set LSE drive capability, and start LSE (`LSEON` + `LSESYSEN`).
+    ///
+    /// Panics if LSE fails to stabilize.
+    pub fn enable_lse(&self, drive: LseDrive) -> Result<(), ErrorCode> {
+        let Some(pwr) = self.pwr.get() else {
+            return Err(ErrorCode::FAIL);
+        };
+        pwr.enable_backup_domain_access();
+        self.rcc.enable_lse_clock_and_wait(drive);
+        Ok(())
     }
 
     pub fn reset_subghzradio(&self) {
@@ -254,8 +345,14 @@ impl<'a, ChipSpecs: ChipSpecsTrait> Clocks<'a, ChipSpecs> {
         }
 
         self.rcc.set_sys_clock_source(source);
-        // This method is currently a nop.
-        Ok(())
+
+        for _ in 0..100 {
+            if self.get_sys_clock_source() == source {
+                return Ok(());
+            }
+        }
+
+        Err(ErrorCode::BUSY)
     }
 
     /// Get the current system clock source
@@ -263,17 +360,19 @@ impl<'a, ChipSpecs: ChipSpecsTrait> Clocks<'a, ChipSpecs> {
         self.rcc.get_sys_clock_source()
     }
 
+    /// Get the current system clock frequency in Hz
+    pub fn get_sys_clock_frequency_hz(&self) -> usize {
+        match self.get_sys_clock_source() {
+            SysClockSource::MSI => self.msi.get_frequency_hz().unwrap(),
+            SysClockSource::HSI => self.hsi.get_frequency_mhz().unwrap() * 1_000_000,
+            SysClockSource::HSE => self.hse.get_frequency_mhz().unwrap() * 1_000_000,
+            SysClockSource::PLLR => self.pll.get_frequency_mhz().unwrap() * 1_000_000,
+        }
+    }
+
     /// Get the current system clock frequency in MHz
     pub fn get_sys_clock_frequency_mhz(&self) -> usize {
-        match self.get_sys_clock_source() {
-            // These unwraps can't panic because set_sys_clock_frequency ensures that the source is
-            // enabled. Also, Hsi and Pll structs ensure that the clocks can't be disabled when
-            // they are configured as the system clock
-            SysClockSource::MSI => self.msi.get_frequency_mhz().unwrap(),
-            SysClockSource::HSI => self.hsi.get_frequency_mhz().unwrap(),
-            SysClockSource::HSE => self.hse.get_frequency_mhz().unwrap(),
-            SysClockSource::PLLR => self.pll.get_frequency_mhz().unwrap(),
-        }
+        self.get_sys_clock_frequency_hz() / 1_000_000
     }
 
     /// Get the current system clock frequency in MHz from RCC registers instead of the cached
@@ -393,8 +492,14 @@ pub trait Stm32wle5xxClocks {
     /// Get RCC instance
     fn get_rcc(&self) -> &Rcc;
 
+    /// Get current SYSCLK frequency in Hz
+    fn get_sys_clock_frequency(&self) -> usize;
+
     /// Get current AHB clock (HCLK) frequency in Hz
     fn get_ahb_frequency(&self) -> usize;
+
+    /// Get current AHB3 / PCLK3 clock (`HCLK3`) frequency in Hz
+    fn get_ahb3_frequency(&self) -> usize;
 
     // Extend this to expose additional clock resources
 }
@@ -404,7 +509,16 @@ impl<'a, ChipSpecs: ChipSpecsTrait> Stm32wle5xxClocks for Clocks<'a, ChipSpecs> 
         self.rcc
     }
 
+    fn get_sys_clock_frequency(&self) -> usize {
+        self.get_sys_clock_frequency_hz()
+    }
+
     fn get_ahb_frequency(&self) -> usize {
-        self.get_ahb_frequency_mhz() * 1_000_000
+        let ahb_divider: usize = self.get_ahb_prescaler().into();
+        self.get_sys_clock_frequency_hz() / ahb_divider
+    }
+
+    fn get_ahb3_frequency(&self) -> usize {
+        self.get_ahb3_frequency_hz()
     }
 }

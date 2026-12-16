@@ -638,19 +638,20 @@ impl hil::uart::Configure for Usart<'_> {
             }
         }
 
-        // Baud: choose BRR based on requested baud and clock assumptions.
-        // Example values assume PCLK1==4_000_000 and OVER8==0 (oversampling by 16).
+        // Baud: compute BRR from active peripheral clock frequency (OVER8 == 0, 16x oversampling).
         match params.baud_rate {
-            115200 => {
-                // existing BRR for 115200 used previously
-                self.registers.brr.modify(BRR::BRR.val(0x22_u32));
-            }
-            1200 => {
-                // 4_000_000 / 1200 ~= 3333.333 ; choose nearest mantissa/fraction as needed
-                self.registers.brr.modify(BRR::BRR.val(3333_u32));
+            115200 | 1200 => {
+                let clk_hz = self.clock.0.get_frequency();
+                if clk_hz == 0 {
+                    return Err(ErrorCode::FAIL);
+                }
+                let brr = (clk_hz + params.baud_rate / 2) / params.baud_rate;
+                if !(16..=0xFFFF).contains(&brr) {
+                    return Err(ErrorCode::NOSUPPORT);
+                }
+                self.registers.brr.modify(BRR::BRR.val(brr));
             }
             _ => {
-                // Shouldn't occur because of earlier check
                 return Err(ErrorCode::NOSUPPORT);
             }
         }
