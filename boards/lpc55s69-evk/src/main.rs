@@ -79,6 +79,7 @@ type ChipHw = Lpc55s69<'static, Lpc55s69DefaultPeripherals<'static>>;
 
 /// Static variables used by io.rs.
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
+type SchedulerTimerInUse = cortexm33::systick::SysTick<cortexm33::systick::FixedMhz<12>>;
 
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
     SingleThreadValue::new();
@@ -98,7 +99,7 @@ pub struct Lpc55s69evk {
         SHA256_DIGEST_LEN,
     >,
     scheduler: &'static RoundRobinSched<'static>,
-    systick: cortexm33::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Lpc55s69evk {
@@ -124,7 +125,7 @@ impl KernelResources<Lpc55s69<'static, Lpc55s69DefaultPeripherals<'static>>> for
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = RoundRobinSched<'static>;
-    type SchedulerTimer = cortexm33::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -453,7 +454,7 @@ unsafe fn start() -> (
         rng,
         sha,
         scheduler,
-        systick: cortexm33::systick::SysTick::new_with_calibration(12_000_000),
+        systick: cortexm33::systick::SysTick::new_fixed_mhz(),
     };
 
     // These symbols are defined in the linker script.
