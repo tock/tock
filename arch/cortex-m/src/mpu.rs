@@ -156,10 +156,17 @@ register_bitfields![u32,
 ///
 /// There should only be one instantiation of this object as it represents
 /// real hardware.
+///
+/// - `NUM_REGIONS`: The number of MPU regions the hardware MPU supports.
+/// - `MIN_REGION_SIZE`: The minimum size a region can protect, in bytes.
+/// - `IMPL_TYPE_EXTENSION`: Whether the hardware MPU implements the type
+///   extension support for the ATTRS field in the MPU_RASR register. See more
+///   in section B3.5.9 of Arm v7-M Architecture Reference Manual or section
+///   B3.5.7 of the ARM v6-M Architecture Reference Manual.
 pub struct MPU<
     const NUM_REGIONS: usize,
     const MIN_REGION_SIZE: usize,
-    const HAS_TYPE_EXTENSION: bool = true,
+    const IMPL_TYPE_EXTENSION: bool,
 > {
     /// MMIO reference to MPU registers.
     registers: StaticRef<MpuRegisters>,
@@ -172,8 +179,8 @@ pub struct MPU<
     hardware_is_configured_for: OptionalCell<NonZeroUsize>,
 }
 
-impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TYPE_EXTENSION: bool>
-    MPU<NUM_REGIONS, MIN_REGION_SIZE, HAS_TYPE_EXTENSION>
+impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const IMPL_TYPE_EXTENSION: bool>
+    MPU<NUM_REGIONS, MIN_REGION_SIZE, IMPL_TYPE_EXTENSION>
 {
     /// Create a new Cortex-M compatible MPU.
     ///
@@ -207,12 +214,12 @@ impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TYPE_EXTE
 /// The cortex-m MPU has eight regions, all of which must be configured (though
 /// unused regions may be configured as disabled). This struct caches the result
 /// of region configuration calculation.
-pub struct CortexMConfig<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool> {
+pub struct CortexMConfig<const NUM_REGIONS: usize, const IMPL_TYPE_EXTENSIONS: bool> {
     /// Unique ID for this configuration, assigned from a
     /// monotonically increasing counter in the MPU struct.
     id: NonZeroUsize,
     /// The computed region configuration for this process.
-    regions: [CortexMRegion<HAS_TYPE_EXTENSIONS>; NUM_REGIONS],
+    regions: [CortexMRegion<IMPL_TYPE_EXTENSIONS>; NUM_REGIONS],
     /// Has the configuration changed since the last time the this process
     /// configuration was written to hardware?
     is_dirty: Cell<bool>,
@@ -225,8 +232,8 @@ pub struct CortexMConfig<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bo
 /// needs.
 const APP_MEMORY_REGION_MAX_NUM: usize = 1;
 
-impl<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool> fmt::Display
-    for CortexMConfig<NUM_REGIONS, HAS_TYPE_EXTENSIONS>
+impl<const NUM_REGIONS: usize, const IMPL_TYPE_EXTENSIONS: bool> fmt::Display
+    for CortexMConfig<NUM_REGIONS, IMPL_TYPE_EXTENSIONS>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "\r\n Cortex-M MPU")?;
@@ -281,8 +288,8 @@ impl<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool> fmt::Display
     }
 }
 
-impl<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool>
-    CortexMConfig<NUM_REGIONS, HAS_TYPE_EXTENSIONS>
+impl<const NUM_REGIONS: usize, const IMPL_TYPE_EXTENSIONS: bool>
+    CortexMConfig<NUM_REGIONS, IMPL_TYPE_EXTENSIONS>
 {
     fn unused_region_number(&self) -> Option<usize> {
         for (number, region) in self.regions.iter().enumerate() {
@@ -299,13 +306,15 @@ impl<const NUM_REGIONS: usize, const HAS_TYPE_EXTENSIONS: bool>
 
 /// Struct storing configuration for a Cortex-M MPU region.
 #[derive(Copy, Clone)]
-pub struct CortexMRegion<const HAS_TYPE_EXTENSION: bool> {
+pub struct CortexMRegion<const IMPL_TYPE_EXTENSION: bool> {
     location: Option<(*const u8, usize)>,
     base_address: FieldValue<u32, RegionBaseAddress::Register>,
     attributes: FieldValue<u32, RegionAttributes::Register>,
 }
 
-impl<const HAS_TYPE_EXTENSION: bool> PartialEq<mpu::Region> for CortexMRegion<HAS_TYPE_EXTENSION> {
+impl<const IMPL_TYPE_EXTENSION: bool> PartialEq<mpu::Region>
+    for CortexMRegion<IMPL_TYPE_EXTENSION>
+{
     fn eq(&self, other: &mpu::Region) -> bool {
         self.location.is_some_and(|(addr, size)| {
             core::ptr::eq(addr, other.start_address()) && size == other.size()
@@ -313,8 +322,7 @@ impl<const HAS_TYPE_EXTENSION: bool> PartialEq<mpu::Region> for CortexMRegion<HA
     }
 }
 
-
-impl<const HAS_TYPE_EXTENSION: bool> CortexMRegion<HAS_TYPE_EXTENSION> {
+impl<const IMPL_TYPE_EXTENSION: bool> CortexMRegion<IMPL_TYPE_EXTENSION> {
     /// Create a region descriptor for MPU region number `region_num`.
     ///
     /// ## Arguments
@@ -383,7 +391,7 @@ impl<const HAS_TYPE_EXTENSION: bool> CortexMRegion<HAS_TYPE_EXTENSION> {
             + access
             + execute;
 
-        if HAS_TYPE_EXTENSION {
+        if IMPL_TYPE_EXTENSION {
             // TEX=0b001, C=0, B=0: Normal memory, not cacheable.
             attributes += RegionAttributes::TEX.val(0b001);
         }
@@ -453,10 +461,10 @@ impl<const HAS_TYPE_EXTENSION: bool> CortexMRegion<HAS_TYPE_EXTENSION> {
 // `MPU` is an unsafe trait, and with this implementation we guarantee
 // that we adhere to the semantics documented on that trait and its
 // associated types and methods.
-unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const HAS_TYPE_EXTENSION: bool>
-    mpu::MPU for MPU<NUM_REGIONS, MIN_REGION_SIZE, HAS_TYPE_EXTENSION>
+unsafe impl<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize, const IMPL_TYPE_EXTENSION: bool>
+    mpu::MPU for MPU<NUM_REGIONS, MIN_REGION_SIZE, IMPL_TYPE_EXTENSION>
 {
-    type MpuConfig = CortexMConfig<NUM_REGIONS, HAS_TYPE_EXTENSION>;
+    type MpuConfig = CortexMConfig<NUM_REGIONS, IMPL_TYPE_EXTENSION>;
 
     fn enable_app_mpu(&self) {
         // Enable the MPU, disable it during HardFault/NMI handlers, and allow
