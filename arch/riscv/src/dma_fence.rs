@@ -46,11 +46,12 @@ impl RiscvCoherentDmaFence {
 
 #[cfg(riscv)]
 unsafe impl DmaFence for RiscvCoherentDmaFence {
-    /// Expose prior writes to in-memory buffers to subsequent DMA operations.
+    /// Expose prior accesses to in-memory buffers to subsequent DMA operations.
     ///
-    /// This assembly block ensures that neither the compiler, not the CPU
-    /// reorder any memory writes beyond the point at which a subsequent memory
-    /// or I/O access is made (e.g., to start a DMA transaction).
+    /// This assembly block ensures that neither the compiler, nor the CPU
+    /// reorder any memory reads or writes beyond the point at which a
+    /// subsequent memory or I/O access is made (e.g., to start a DMA
+    /// transaction).
     ///
     /// Conventionally, we'd use the built-in `core::sync::atomic::fence` for
     /// this, but that explicitly cannot be used to establish synchronization
@@ -61,16 +62,18 @@ unsafe impl DmaFence for RiscvCoherentDmaFence {
     /// opaque to the compiler. We further explicitly pass in a pointer
     /// originating from, and thus carrying provenance of our DMA buffer. This
     /// should be sufficient to make the compiler assume that this function may
-    /// read the entire DMA buffer, and thus cause it to commit all pending
-    /// writes before this `asm!()` block.
+    /// read and write the entire DMA buffer, and thus cause it to commit all
+    /// pending reads and writes before this `asm!()` block.
     ///
-    /// To deal with any hardware re-ordering, use manually issue RISC-V fence
-    /// instruction with a predecessor set including all memory writes (to make
-    /// the buffer contents visible to hardware), and a successor set of all
-    /// memory reads and memory writes, and I/O reads or writes. Then, all
-    /// updates to the buffer are guaranteed to be written out to memory before
-    /// starting a DMA operation by reading or writing an MMIO register. We
-    /// include memory reads or writes in the successor set too, in case the
+    /// To deal with any hardware re-ordering, we manually issue a RISC-V fence
+    /// instruction with a predecessor set including all memory reads and writes
+    /// (to make the buffer contents visible to hardware, and to ensure prior
+    /// reads of the buffer complete before hardware may overwrite it), and a
+    /// successor set of all memory reads and memory writes, and I/O reads or
+    /// writes. Then, all updates to the buffer are guaranteed to be written out
+    /// to memory, and all reads of the buffer are guaranteed to have completed,
+    /// before starting a DMA operation by reading or writing an MMIO register.
+    /// We include memory reads or writes in the successor set too, in case the
     /// memory containing the MMIO registers is incorrectly not mapped as I/O
     /// memory.
     ///
@@ -88,24 +91,24 @@ unsafe impl DmaFence for RiscvCoherentDmaFence {
             core::arch::asm!(
                 "
     // This block is opaque to the compiler; it must assume
-    // that it could read the entire buffer from which the
-    // pointer stored in {dma_buffer_ptr_reg} was derived.
+    // that it could read or write the entire buffer from which
+    // the pointer stored in {dma_buffer_ptr_reg} was derived.
 
-    // Do not reorder prior memory writes over subsequent
-    // I/O or memory reads or writes; see above Rust source
-    // comment for explanation.
-    fence w, iorw
+    // Do not reorder prior memory reads or writes over
+    // subsequent I/O or memory reads or writes; see above Rust
+    // source comment for explanation.
+    fence rw, iorw
                 ",
                 dma_buffer_ptr_reg = in(reg) slice_start_ptr,
             );
         }
     }
 
-    /// Expose prior writes by DMA peripherals to subsequent memory reads.
+    /// Expose prior writes by DMA peripherals to subsequent memory accesses.
     ///
-    /// This assembly block ensures that neither the compiler, not the CPU
-    /// reorder any memory reads before the point at which a subsequent
-    /// memory or I/O access is made (e.g., to start a DMA transaction).
+    /// This assembly block ensures that neither the compiler, nor the CPU
+    /// reorder any memory reads or writes before the point at which a prior
+    /// memory or I/O read observed that a DMA operation has completed.
     ///
     /// Conventionally, we'd use the built-in `core::sync::atomic::fence` for
     /// this, but that explicitly cannot be used to establish synchronization
@@ -116,16 +119,18 @@ unsafe impl DmaFence for RiscvCoherentDmaFence {
     /// is opaque to the compiler. We further explicitly pass in a pointer
     /// originating from, and thus carrying provenance of our DMA
     /// buffer. This should be sufficient to make the compiler assume that
-    /// this function may write to the entire DMA buffer, and thus prevent it
-    /// from moving reads to before this `asm!()` block.
+    /// this function may read and write the entire DMA buffer, and thus
+    /// prevent it from moving reads or writes to before this `asm!()` block.
     ///
-    /// To deal with any hardware re-ordering, use manually issue RISC-V
+    /// To deal with any hardware re-ordering, we manually issue a RISC-V
     /// fence instruction with a predecessor set including all memory reads
-    /// and I/O reads (to ensure that the DMA data is only read _after_ a
+    /// and I/O reads (to ensure that the DMA buffer is only accessed _after_ a
     /// prior status register or in-memory descriptor indicates that the DMA
-    /// data is ready, and a successor set of all memory reads. This prevents
-    /// the CPU from issuing read instructions to the DMA buffer _before_ a
-    /// prior read confirmed that the data was ready.
+    /// operation has completed), and a successor set of all memory reads and
+    /// writes. This prevents the CPU from reading the DMA buffer _before_ a
+    /// prior read confirmed that the data was ready, and from making writes to
+    /// the DMA buffer visible _before_ that read, where they could still be
+    /// overwritten by the DMA operation.
     ///
     /// This is only sufficient for platforms or devices with coherent DMA. As
     /// per the RISC-V unprivileged spec (version 20250508), "\[n\]on-coherent
@@ -141,14 +146,13 @@ unsafe impl DmaFence for RiscvCoherentDmaFence {
             core::arch::asm!(
                 "
     // This block is opaque to the compiler; it must assume
-    // that it could write to the entire buffer from which
-    // the pointer stored in {dma_buffer_ptr_reg} was
-    // derived.
+    // that it could read or write the entire buffer from which
+    // the pointer stored in {dma_buffer_ptr_reg} was derived.
 
-    // Do not reorder subsequent memory reads over prior I/O
-    // or memory reads; see above Rust source comment for
-    // explanation.
-    fence ir, r
+    // Do not reorder subsequent memory reads or writes over
+    // prior I/O or memory reads; see above Rust source comment
+    // for explanation.
+    fence ir, rw
                 ",
                 dma_buffer_ptr_reg = in(reg) slice_start_ptr,
             );
