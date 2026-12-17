@@ -39,10 +39,25 @@ hundredths of degrees
 
   * ### Subscribe number: `0`
 
-    **Description**: Subscribe to temperature readings.
+    **Description**: Subscribe to temperature readings. This callback is
+    only called if the reading succeeded, so a failed reading results in no
+    callback. New applications should use subscribe number `1` instead.
 
     **Callback signature**: The callback receives a single argument, the
     temperature in hundredths of degrees centigrate.
+
+    **Returns**: Ok(()) if the subscribe was successful or NOMEM if the
+    driver failed to allocate memory to store the callback.
+
+  * ### Subscribe number: `1`
+
+    **Description**: Subscribe to temperature readings, including failed
+    readings.
+
+    **Callback signature**: The first argument is a statuscode indicating
+    whether the reading succeeded. The second argument is the temperature in
+    hundredths of degrees centigrate, and is only valid if the reading
+    succeeded. The third argument is unused.
 
     **Returns**: Ok(()) if the subscribe was successful or NOMEM if the
     driver failed to allocate memory to store the callback.
