@@ -160,11 +160,10 @@ impl<const BUF_SIZE_BYTES: usize, C: SetDebugWriterCapability> Component
     type Output = ();
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
-        let buf = s.2.write([0; BUF_SIZE_BYTES]);
+        let uninit_buf: &'static mut [MaybeUninit<u8>; BUF_SIZE_BYTES] = s.2.as_mut();
+        let (output_buf, internal_buf) = uninit_buf.split_at_mut(DEBUG_BUFFER_SPLIT);
 
-        let (output_buf, internal_buf) = buf.split_at_mut(DEBUG_BUFFER_SPLIT);
-
-        let internal_buf = kernel::utilities::slice_uninit::mut_slice_as_maybeuninit(internal_buf);
+        let output_buf = output_buf.write_copy_of_slice(&[0; DEBUG_BUFFER_SPLIT]);
 
         // Create virtual device for kernel debug.
         let debugger_uart = s.0.write(UartDevice::new(self.uart_mux, false));
@@ -219,10 +218,10 @@ impl<
     type Output = ();
 
     fn finalize(self, s: Self::StaticInput) -> Self::Output {
-        let buf = s.1.write([0; BUF_SIZE_BYTES]);
-        let (output_buf, internal_buf) = buf.split_at_mut(DEBUG_BUFFER_SPLIT);
+        let uninit_buf: &'static mut [MaybeUninit<u8>; BUF_SIZE_BYTES] = s.1.as_mut();
+        let (output_buf, internal_buf) = uninit_buf.split_at_mut(DEBUG_BUFFER_SPLIT);
 
-        let internal_buf = kernel::utilities::slice_uninit::mut_slice_as_maybeuninit(internal_buf);
+        let output_buf = output_buf.write_copy_of_slice(&[0; DEBUG_BUFFER_SPLIT]);
 
         // Create virtual device for kernel debug.
         let ring_buffer = s.0.write(RingBuffer::new(internal_buf));

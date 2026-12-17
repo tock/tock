@@ -217,12 +217,12 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
         qemu_arm_mps2::uart::Uart<'static>,
         qemu_arm_mps2::uart::Uart::new(qemu_arm_mps2_unsafe::addresses::UART1_BASE)
     );
-    let uart1_ring_buffer_bytes = static_init!([u8; 2048], [0; 2048]);
+    let uart1_ring_buffer_bytes = kernel::static_buf!([u8; 2048]);
+    let uart1_ring_buffer_bytes: &mut [core::mem::MaybeUninit<u8>] =
+        uart1_ring_buffer_bytes.as_mut();
     let uart1_ring_buffer = static_init!(
         kernel::collections::ring_buffer::RingBuffer<'static, u8>,
-        kernel::collections::ring_buffer::RingBuffer::new(
-            kernel::utilities::slice_uninit::mut_slice_as_maybeuninit(uart1_ring_buffer_bytes)
-        )
+        kernel::collections::ring_buffer::RingBuffer::new(uart1_ring_buffer_bytes)
     );
     uart1.set_ring_buffer(uart1_ring_buffer);
 

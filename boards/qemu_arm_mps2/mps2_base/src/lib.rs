@@ -159,17 +159,15 @@ pub unsafe fn start_without_loading_processes<C: CortexMVariant, P: InterruptSer
     // The hardware buffers nothing, so UART0 needs a ring buffer for
     // background RX collection -- see
     // `qemu_arm_mps2::uart::Uart::set_ring_buffer`. Built here, rather than
-    // in `qemu_arm_mps2_unsafe::default_peripherals()`, because `static_init!()`
+    // in `qemu_arm_mps2_unsafe::default_peripherals()`, because `static_buf!()`
     // is a board's call to make, not a chip's.
-    let uart0_ring_buffer_bytes = static_init!(
-        [u8; qemu_arm_mps2::uart::RING_BUFFER_SIZE_BYTE],
-        [0; qemu_arm_mps2::uart::RING_BUFFER_SIZE_BYTE]
-    );
+    let uart0_ring_buffer_bytes =
+        kernel::static_buf!([u8; qemu_arm_mps2::uart::RING_BUFFER_SIZE_BYTE]);
+    let uart0_ring_buffer_bytes: &mut [core::mem::MaybeUninit<u8>] =
+        uart0_ring_buffer_bytes.as_mut();
     let uart0_ring_buffer = static_init!(
         kernel::collections::ring_buffer::RingBuffer<'static, u8>,
-        kernel::collections::ring_buffer::RingBuffer::new(
-            kernel::utilities::slice_uninit::mut_slice_as_maybeuninit(uart0_ring_buffer_bytes)
-        )
+        kernel::collections::ring_buffer::RingBuffer::new(uart0_ring_buffer_bytes)
     );
 
     // SAFETY: We promise to be the only caller of `default_peripherals`.
