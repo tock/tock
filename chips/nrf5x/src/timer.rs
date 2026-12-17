@@ -204,6 +204,34 @@ pub enum BitmodeValue {
     Size32Bits = 3,
 }
 
+/// The rate at which a timer's counter advances.
+///
+/// The counter runs at 16 MHz divided by a power of two. The variants
+/// are each rate the hardware can produce and their discriminant are
+/// the prescaler values that select them.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum TimerFrequency {
+    Freq16MHz = 0,
+    Freq8MHz = 1,
+    Freq4MHz = 2,
+    Freq2MHz = 3,
+    Freq1MHz = 4,
+    Freq500KHz = 5,
+    Freq250KHz = 6,
+    Freq125KHz = 7,
+    Freq62500Hz = 8,
+    Freq31250Hz = 9,
+}
+
+/// One of a timer's four capture/compare registers.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum CaptureCompare {
+    Cc0 = 0,
+    Cc1 = 1,
+    Cc2 = 2,
+    Cc3 = 3,
+}
+
 pub trait CompareClient {
     /// Passes a bitmask of which of the 4 compares/captures fired (0x0-0xf).
     fn compare(&self, bitmask: u8);
@@ -224,6 +252,47 @@ impl Timer {
 
     pub fn set_client(&self, client: &'static dyn CompareClient) {
         self.client.set(client);
+    }
+
+    /// Stop the timer, apply `frequency` and `bitmode`, and start it from zero.
+    pub fn start(&self, frequency: TimerFrequency, bitmode: BitmodeValue) {
+        self.registers.tasks_stop.write(Task::ENABLE::SET);
+        self.registers.prescaler.set(frequency as u32);
+        self.registers
+            .bitmode
+            .write(Bitmode::BITMODE.val(bitmode as u32));
+        self.registers.tasks_clear.write(Task::ENABLE::SET);
+        self.registers.tasks_start.write(Task::ENABLE::SET);
+    }
+
+    /// Stop the timer, leaving the counter where it is.
+    pub fn stop(&self) {
+        self.registers.tasks_stop.write(Task::ENABLE::SET);
+    }
+
+    /// Set the value `cc` compares the counter against.
+    pub fn set_compare(&self, cc: CaptureCompare, value: u32) {
+        self.registers.cc[cc as usize].set(value);
+    }
+
+    /// Read `cc`.
+    ///
+    /// Returns the current value of the `cc` register without disturbing it.
+    pub fn compare_value(&self, cc: CaptureCompare) -> u32 {
+        self.registers.cc[cc as usize].get()
+    }
+
+    /// Clear the compare event for `cc`.
+    pub fn clear_compare_event(&self, cc: CaptureCompare) {
+        self.registers.events_compare[cc as usize].write(Event::READY::CLEAR);
+    }
+
+    /// Capture the counter into `cc` and return it.
+    ///
+    /// Unlike [Self::compare_value], this overwrites `cc`.
+    pub fn capture(&self, cc: CaptureCompare) -> u32 {
+        self.registers.tasks_capture[cc as usize].write(Task::ENABLE::SET);
+        self.registers.cc[cc as usize].get()
     }
 
     /// When an interrupt occurs, check if any of the 4 compares have
