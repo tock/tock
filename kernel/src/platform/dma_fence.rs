@@ -31,13 +31,18 @@
 ///
 /// Implementations may use any chip-specific DMA synchronization mechanism.
 /// They do not need to order memory accesses between CPU cores; this trait
-/// orders accesses only between the CPU core which manages the DMA transaction and DMA peripherals.
+/// orders accesses only between the CPU core which manages the DMA transaction
+/// and DMA peripherals.
 ///
 /// Calling [`acquire`](Self::acquire) or [`release`](Self::release) at the
 /// wrong time is not itself unsafe, but safety guarantees 1 and 2 only hold
 /// when they are called as described above. Code that relies on these
 /// guarantees for soundness (e.g., before creating a reference into a buffer
-/// previously written by DMA) is responsible for calling them in that order.
+/// previously written by DMA) is responsible for calling them in that order. In
+/// particular, the (necessarily `unsafe`) operation that starts a DMA operation
+/// must give the hardware an address derived from the same `buf` passed to
+/// `release`, and Rust code must not access `buf` between `release(buf)` and
+/// `acquire(buf)`.
 ///
 /// Ordinarily, we'd use the built-in [`core::sync::atomic::fence`] for this,
 /// but that explicitly cannot be used to establish synchronization among
@@ -62,16 +67,21 @@
 /// methods, accounting for reordering by the compiler, the CPU, and any
 /// non-coherent caches:
 ///
-/// 1. **Release:** All writes to `buf` performed before `release(buf)` is
-///    called are made visible to any DMA operation initiated after
-///    `release(buf)` returns. `buf`'s provenance is made available to code
-///    outside the Rust abstract machine (e.g., the DMA hardware) until
-///    `acquire(buf)` is called.
+/// 1. **Release:** As far as the compiler is concerned, `release(buf)` behaves
+///    like a call to opaque code that may read and write any part of `buf`
+///    and may retain a pointer derived from `buf`. In addition, every read of
+///    `buf` performed before the call completes before, and every write to
+///    `buf` performed before the call is visible to, any DMA operation
+///    initiated after `release(buf)` returns.
 ///
-/// 2. **Acquire:** If `acquire(buf)` is called after the program has observed
-///    that a DMA operation has completed, then every read of `buf` performed
-///    after `acquire(buf)` returns observes all writes made to `buf` by that
-///    operation.
+/// 2. **Acquire:** As far as the compiler is concerned, `acquire(buf)` behaves
+///    like a call to opaque code that may read and write any part of `buf`,
+///    including through a pointer retained by an earlier `release(buf)`. In
+///    addition, if `acquire(buf)` is called after the program has observed
+///    that a DMA operation over `buf` has completed, then every access to
+///    `buf` performed after `acquire(buf)` returns is ordered after all
+///    accesses to `buf` by that operation: reads observe all of its writes,
+///    and writes are not overwritten by it.
 ///
 /// 3. **Scope:** Guarantees 1 and 2 hold for every DMA operation that an
 ///    instance of the implementing type can be used with. An implementation may
@@ -80,38 +90,37 @@
 ///    only be used within that set (for example, if all constructors are
 ///    `unsafe` and pass this requirement to their callers).
 pub unsafe trait DmaFence: core::fmt::Debug + Send + Sync + Copy {
-    /// Expose prior writes to `buf` to subsequent DMA operations.
+    /// Hand `buf` off for a subsequent DMA operation.
     ///
-    /// Call this after the last write to `buf` and before the operation that
-    ///  starts a DMA operation over `buf`.
+    /// Call this after the last access to `buf` and before the operation that
+    /// starts a DMA operation over `buf`.
     ///
     /// # Implementation Requirements
     ///
     /// Implementations must uphold guarantee 1 (**Release**) of the trait's
-    /// `Safety` section: all writes to `buf` performed before this call are
-    /// made visible to any DMA operation initiated after this call returns. Among
-    /// other things, this means the compiler
-    /// must not sink prior writes to `buf` past this call and, on platforms
-    /// with non-coherent caches, dirty cache lines covering `buf` must be
-    /// written back to memory before this call returns.
+    /// `# Safety` section. In practice, this means passing a pointer derived
+    /// from `buf` as an input to an `asm!` block that does not specify the
+    /// `nomem`, `readonly`, or `pure` options; issuing a hardware barrier that
+    /// orders prior loads and stores before subsequent I/O accesses; and, on
+    /// platforms with non-coherent caches, writing back dirty cache lines
+    /// covering `buf` before returning.
     fn release<T>(self, buf: *mut [T]);
 
-    /// Expose writes to `buf` by a completed DMA operation to subsequent
-    /// reads.
+    /// Take `buf` back after a completed DMA operation.
     ///
-    /// Call this after observing that the DMA
-    /// operation over `buf` has completed, and before reading `buf` or creating
-    /// a reference to it. Calling it earlier is not unsafe in itself, but the
-    /// guarantee below does not hold in that case.
+    /// Call this after observing that the DMA operation over `buf` has
+    /// completed, and before accessing `buf` or creating a reference to it.
+    /// Calling it earlier is not unsafe in itself, but guarantee 2 does not
+    /// hold in that case.
     ///
     /// # Implementation Requirements
     ///
     /// Implementations must uphold guarantee 2 (**Acquire**) of the trait's
-    /// `# Safety` section: when called after the DMA operation's completion has
-    /// been observed, every read of `buf` performed after this call returns
-    /// observes all writes made to `buf` by that operation. Among other things, this means the compiler must not hoist later
-    /// reads of `buf` above this call and, on platforms with non-coherent
-    /// caches, any cache lines covering `buf` must be invalidated before this
-    /// call returns.
+    /// `# Safety` section. In practice, this means passing a pointer derived
+    /// from `buf` as an input to an `asm!` block that does not specify the
+    /// `nomem`, `readonly`, or `pure` options; issuing a hardware barrier that
+    /// orders the prior completion observation before subsequent loads and
+    /// stores to `buf`; and, on platforms with non-coherent caches,
+    /// invalidating cache lines covering `buf` before returning.
     fn acquire<T>(self, buf: *mut [T]);
 }
