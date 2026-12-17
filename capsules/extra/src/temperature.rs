@@ -11,7 +11,9 @@
 //!
 //! The `subscribe` system call supports the single `subscribe_number` zero,
 //! which is used to provide a callback that will return back the result of
-//! a temperature sensor reading.
+//! a temperature sensor reading. The callback's first argument is a
+//! statuscode and the second is the temperature in hundredths of degrees
+//! centigrade (only valid if the statuscode indicates success).
 //! The `subscribe`call return codes indicate the following:
 //!
 //! * `Ok(())`: the callback been successfully been configured.
@@ -57,6 +59,7 @@
 
 use core::cell::Cell;
 
+use kernel::errorcode::into_statuscode;
 use kernel::grant::{AllowRoCount, AllowRwCount, Grant, UpcallCount};
 use kernel::hil;
 use kernel::syscall::{CommandReturn, SyscallDriver};
@@ -101,7 +104,10 @@ impl<'a, T: hil::sensors::TemperatureDriver<'a>> TemperatureSensor<'a, T> {
                     self.busy.set(true);
                     match self.driver.read_temperature() {
                         Ok(()) => CommandReturn::success(),
-                        Err(e) => CommandReturn::failure(e),
+                        Err(e) => {
+                            self.busy.set(false);
+                            CommandReturn::failure(e)
+                        }
                     }
                 } else {
                     // Just return success and we will get the upcall when the
@@ -121,17 +127,18 @@ impl<'a, T: hil::sensors::TemperatureDriver<'a>> hil::sensors::TemperatureClient
         // another measurement request.
         self.busy.set(false);
 
-        // Return the temperature reading to any waiting client.
-        if let Ok(temp_val) = temp_val {
-            // TODO: forward error conditions
-            for cntr in self.apps.iter() {
-                cntr.enter(|app, upcalls| {
-                    if app.subscribed {
-                        app.subscribed = false;
-                        let _ = upcalls.schedule_upcall(0, (temp_val as usize, 0, 0));
-                    }
-                });
-            }
+        // Return the temperature reading, or the error, to any waiting client.
+        let upcall = match temp_val {
+            Ok(temp_val) => (into_statuscode(Ok(())), temp_val as usize, 0),
+            Err(e) => (into_statuscode(Err(e)), 0, 0),
+        };
+        for cntr in self.apps.iter() {
+            cntr.enter(|app, upcalls| {
+                if app.subscribed {
+                    app.subscribed = false;
+                    let _ = upcalls.schedule_upcall(0, upcall);
+                }
+            });
         }
     }
 }
