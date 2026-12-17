@@ -309,7 +309,8 @@ impl ProcessStandardDebug for ProcessStandardDebugFull {
     }
 
     fn increment_syscall_count(&self) {
-        self.debug.map(|d| d.syscall_count += 1);
+        self.debug
+            .map(|d| d.syscall_count = d.syscall_count.wrapping_add(1));
     }
     fn get_syscall_count(&self) -> usize {
         self.debug.map_or(0, |d| d.syscall_count)
@@ -319,7 +320,8 @@ impl ProcessStandardDebug for ProcessStandardDebugFull {
     }
 
     fn increment_dropped_upcall_count(&self) {
-        self.debug.map(|d| d.dropped_upcall_count += 1);
+        self.debug
+            .map(|d| d.dropped_upcall_count = d.dropped_upcall_count.wrapping_add(1));
     }
     fn get_dropped_upcall_count(&self) -> usize {
         self.debug.map_or(0, |d| d.dropped_upcall_count)
@@ -329,7 +331,8 @@ impl ProcessStandardDebug for ProcessStandardDebugFull {
     }
 
     fn increment_timeslice_expiration_count(&self) {
-        self.debug.map(|d| d.timeslice_expiration_count += 1);
+        self.debug
+            .map(|d| d.timeslice_expiration_count = d.timeslice_expiration_count.wrapping_add(1));
     }
     fn get_timeslice_expiration_count(&self) -> usize {
         self.debug.map_or(0, |d| d.timeslice_expiration_count)
