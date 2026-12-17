@@ -706,7 +706,7 @@ impl<I: InterruptController> kernel::syscall::UserspaceKernelBoundary for SysCal
 
     // Indicate that we are no longer going to be in a trap handler on
     // this hart:
-    sx   x0, 0(s2)                // trap_handler_active[hartid] = 0
+    sb   x0, 0(s2)                // trap_handler_active[hartid] = 0
 
 200: // _start_app_trap_continue
 
