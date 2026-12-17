@@ -583,7 +583,7 @@ version = "0.2.4-dev"
 dependencies = [
  "flux-rs",
  "tock-cells",
- "tock-registers 0.11.0",
+ "tock-registers 2.0.0-dev",
  "tock-tbf",
 ]
 
