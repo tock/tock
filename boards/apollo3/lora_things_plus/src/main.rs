@@ -292,15 +292,13 @@ unsafe fn setup_chirp_i2c_moisture(
             components::chirp_i2c_moisture_component_static!(apollo3::iom::Iom<'static>),
         );
 
-    let moisture = components::moisture::MoistureComponent::new(
+    components::moisture::MoistureComponent::new(
         board_kernel,
         capsules_extra::moisture::DRIVER_NUM,
         chirp_moisture,
         create_capability!(capabilities::MemoryAllocationCapability),
     )
-    .finalize(components::moisture_component_static!(ChirpI2cMoistureType));
-
-    moisture
+    .finalize(components::moisture_component_static!(ChirpI2cMoistureType))
 }
 
 #[cfg(feature = "dfrobot_i2c_rainfall")]
@@ -319,15 +317,13 @@ unsafe fn setup_dfrobot_i2c_rainfall(
             apollo3::iom::Iom<'static>
         ));
 
-    let rainfall = components::rainfall::RainFallComponent::new(
+    components::rainfall::RainFallComponent::new(
         board_kernel,
         capsules_extra::rainfall::DRIVER_NUM,
         dfrobot_rainfall,
         create_capability!(capabilities::MemoryAllocationCapability),
     )
-    .finalize(components::rainfall_component_static!(DFRobotRainFallType));
-
-    rainfall
+    .finalize(components::rainfall_component_static!(DFRobotRainFallType))
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
