@@ -141,13 +141,13 @@ pub trait ProcessStandardDebug: Default {
     /// Get the address where the process placed its stack, if it was recorded.
     fn get_app_stack_start_pointer(&self) -> Option<*const u8>;
     /// Update the lowest address that the process's stack has reached.
-    fn set_app_stack_min_pointer(&self, ptr: *const u8);
-    /// Get the lowest address of the process's stack , if it was recorded.
-    fn get_app_stack_min_pointer(&self) -> Option<*const u8>;
+    fn set_app_stack_min_addr(&self, addr: usize);
+    /// Get the lowest address of the process's stack, if it was recorded.
+    fn get_app_stack_min_addr(&self) -> Option<usize>;
     /// Provide the current address of the bottom of the stack and record the
     /// address if it is the lowest address that the process's stack has
     /// reached.
-    fn set_new_app_stack_min_pointer(&self, ptr: *const u8);
+    fn set_new_app_stack_min_addr(&self, addr: usize);
 
     /// Record the most recent system call the process called.
     fn set_last_syscall(&self, syscall: Syscall);
@@ -232,7 +232,11 @@ struct ProcessStandardDebugFullInner {
     app_stack_start_pointer: Option<*const u8>,
 
     /// How low have we ever seen the stack pointer.
-    app_stack_min_pointer: Option<*const u8>,
+    ///
+    /// This is an application-provided or application-influenced value with no
+    /// well-defined provenance, which we must not dereference. Therefore we
+    /// store this as a `usize`. See <https://github.com/tock/tock/issues/5439>.
+    app_stack_min_addr: Option<usize>,
 
     /// How many syscalls have occurred since the process started.
     syscall_count: usize,
@@ -274,20 +278,20 @@ impl ProcessStandardDebug for ProcessStandardDebugFull {
     fn get_app_stack_start_pointer(&self) -> Option<*const u8> {
         self.debug.map_or(None, |d| d.app_stack_start_pointer)
     }
-    fn set_app_stack_min_pointer(&self, ptr: *const u8) {
-        self.debug.map(|d| d.app_stack_min_pointer = Some(ptr));
+    fn set_app_stack_min_addr(&self, addr: usize) {
+        self.debug.map(|d| d.app_stack_min_addr = Some(addr));
     }
-    fn get_app_stack_min_pointer(&self) -> Option<*const u8> {
-        self.debug.map_or(None, |d| d.app_stack_min_pointer)
+    fn get_app_stack_min_addr(&self) -> Option<usize> {
+        self.debug.map_or(None, |d| d.app_stack_min_addr)
     }
-    fn set_new_app_stack_min_pointer(&self, ptr: *const u8) {
+    fn set_new_app_stack_min_addr(&self, addr: usize) {
         self.debug.map(|d| {
-            match d.app_stack_min_pointer {
-                None => d.app_stack_min_pointer = Some(ptr),
-                Some(asmp) => {
+            match d.app_stack_min_addr {
+                None => d.app_stack_min_addr = Some(addr),
+                Some(asma) => {
                     // Update max stack depth if needed.
-                    if ptr < asmp {
-                        d.app_stack_min_pointer = Some(ptr);
+                    if addr < asma {
+                        d.app_stack_min_addr = Some(addr);
                     }
                 }
             }
@@ -360,11 +364,11 @@ impl ProcessStandardDebug for () {
     fn get_app_stack_start_pointer(&self) -> Option<*const u8> {
         None
     }
-    fn set_app_stack_min_pointer(&self, _ptr: *const u8) {}
-    fn get_app_stack_min_pointer(&self) -> Option<*const u8> {
+    fn set_app_stack_min_addr(&self, _addr: usize) {}
+    fn get_app_stack_min_addr(&self) -> Option<usize> {
         None
     }
-    fn set_new_app_stack_min_pointer(&self, _ptr: *const u8) {}
+    fn set_new_app_stack_min_addr(&self, _addr: usize) {}
 
     fn set_last_syscall(&self, _syscall: Syscall) {}
     fn get_last_syscall(&self) -> Option<Syscall> {
@@ -887,9 +891,9 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
     fn update_stack_start_pointer(&self, stack_pointer: *const u8) {
         if stack_pointer >= self.mem_start() && stack_pointer < self.mem_end() {
             self.debug.set_app_stack_start_pointer(stack_pointer);
-            // We also reset the minimum stack pointer because whatever
+            // We also reset the minimum stack pointer address because whatever
             // value we had could be entirely wrong by now.
-            self.debug.set_app_stack_min_pointer(stack_pointer);
+            self.debug.set_app_stack_min_addr(stack_pointer.addr());
         }
     }
 
@@ -1581,7 +1585,7 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
         // If the UKB implementation passed us a stack pointer, update our
         // debugging state. This is completely optional.
         if let Some(sp) = stack_pointer {
-            self.debug.set_new_app_stack_min_pointer(sp);
+            self.debug.set_new_app_stack_min_addr(sp.addr());
         }
 
         switch_reason
@@ -1627,7 +1631,7 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
             sram_end: self.mem_end() as usize,
             sram_heap_start: self.debug.get_app_heap_start_pointer().map(|p| p as usize),
             sram_stack_top: self.debug.get_app_stack_start_pointer().map(|p| p as usize),
-            sram_stack_bottom: self.debug.get_app_stack_min_pointer().map(|p| p as usize),
+            sram_stack_bottom: self.debug.get_app_stack_min_addr(),
         }
     }
 
