@@ -6,10 +6,11 @@ use core::fmt::Write;
 use kernel::debug;
 use kernel::hil::time::Freq32KHz;
 use kernel::platform::chip::InterruptService;
-use tock_registers_v0::interfaces::Readable;
+use tock_registers_v0::{Mmio32, interfaces::Readable};
 
 use crate::clint;
 use crate::interrupts;
+use rv32i::clic;
 use rv32i::pmp::{PMPUserMPU, simple::SimplePMP};
 
 pub type ArtyExxClint<'a> = sifive::clint::Clint<'a, Freq32KHz>;
@@ -17,7 +18,7 @@ pub type ArtyExxClint<'a> = sifive::clint::Clint<'a, Freq32KHz>;
 pub struct ArtyExx<'a, I: InterruptService + 'a> {
     pmp: PMPUserMPU<2, SimplePMP<4>>,
     userspace_kernel_boundary: rv32i::syscall::SysCall,
-    clic: rv32i::clic::Clic,
+    clic: clic::Clic<clic::clic_registers::Real<Mmio32>>,
     interrupt_service: &'a I,
 }
 
@@ -88,7 +89,11 @@ impl<'a, I: InterruptService + 'a> ArtyExx<'a, I> {
         Self {
             pmp: PMPUserMPU::new(SimplePMP::new().unwrap()),
             userspace_kernel_boundary: rv32i::syscall::SysCall::new(),
-            clic: rv32i::clic::Clic::new(in_use_interrupts),
+            // Safety:
+            // 1. This is a 32-bit RISC-V system in the Tock kernel.
+            // 2. The board doesn't use anything other than rv32i::clic to
+            //    access the CLIC.
+            clic: clic::Clic::<clic::clic_registers::Real<Mmio32>>::new(in_use_interrupts),
             interrupt_service,
         }
     }
