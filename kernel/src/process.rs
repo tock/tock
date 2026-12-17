@@ -257,6 +257,8 @@ pub enum ShortId {
     Fixed(core::num::NonZeroU32),
 }
 
+// ShortId must not implement `Eq`, as that requires reflexivity. However,
+// `LocallyUnique != LocallyUnique`, which breaks reflexivity.
 impl PartialEq for ShortId {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -265,7 +267,6 @@ impl PartialEq for ShortId {
         }
     }
 }
-impl Eq for ShortId {}
 
 impl core::convert::From<Option<core::num::NonZeroU32>> for ShortId {
     fn from(id: Option<core::num::NonZeroU32>) -> ShortId {
