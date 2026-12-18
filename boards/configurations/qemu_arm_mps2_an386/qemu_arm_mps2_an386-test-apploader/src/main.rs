@@ -316,24 +316,41 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
     // PROCESS LOADING
     //--------------------------------------------------------------------------
 
+    // Most boards claim app flash and create the `ReadOnlyFlashClaim` in one
+    // step. This board keeps the claimed region, because `dynamic_app_storage`
+    // below also needs a pointer derived from it.
+    //
+    // SAFETY: `_sapps` and `_eapps` bound the app flash region in the
+    // standard Tock linker script, and it is readable. This is the only place
+    // in the program that claims this region, and nothing else accesses it
+    // except through the region returned here.
+    //
+    // Note: this requires a global/uniqueness guarantee.
+    // See <https://github.com/tock/tock/issues/5250>.
+    let app_flash_cells = unsafe {
+        kernel::utilities::helpers::claim_linker_region!(
+            "_sapps",
+            "_eapps",
+            cortexm4::support::linker_region_bounds
+        )
+    }
+    .expect("App flash region is invalid");
+    // SAFETY: QEMU initializes all of this memory before the kernel starts,
+    // and this is the only `ReadOnlyFlashClaim` created from the claimed
+    // region. Nothing else accesses it, apart from `dynamic_app_storage`
+    // below, which writes it through its own pointer.
+    // TODO(strict-prov): [flash-hil] Have `dynamic_app_storage` write through
+    // a claim.
+    let app_flash = unsafe { kernel::process_flash::ReadOnlyFlashClaim::new(app_flash_cells) };
+
     // These symbols are defined in the standard Tock linker script.
     unsafe extern "C" {
-        /// Beginning of the ROM region containing app images.
-        static _sapps: u8;
-        /// End of the ROM region containing app images.
-        static _eapps: u8;
         /// Beginning of the RAM region for app memory.
         static mut _sappmem: u8;
         /// End of the RAM region for app memory.
         static _eappmem: u8;
     }
 
-    let app_flash = unsafe {
-        core::slice::from_raw_parts(
-            core::ptr::addr_of!(_sapps),
-            core::ptr::addr_of!(_eapps) as usize - core::ptr::addr_of!(_sapps) as usize,
-        )
-    };
     let app_memory = unsafe {
         core::slice::from_raw_parts_mut(
             core::ptr::addr_of_mut!(_sappmem),
@@ -367,24 +384,23 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
     // `app_flash` above points at -- the "range of memory where apps are
     // stored in flash" on this board (there being no real flash, that
     // range is itself just RAM `tockloader`/QEMU's `-device loader`
-    // pre-populate before boot). `loader` already holds a `&'static [u8]`
-    // over that range for its own scanning, so this second
+    // pre-populate before boot). `loader` already holds claims for that
+    // range, and lends it as `&[u8]`, so this second
     // `RamNonvolatileStorage` is built with `new_at()` rather than `new()`:
     // it writes through raw pointers instead of a `&mut [u8]`, so it never
     // creates a live reference that would alias `loader`'s -- see
     // `ram_nonvolatile_storage`'s module docs.
 
-    // SAFETY: `[_sapps, _eapps)` is valid for the life of the kernel (it's
-    // the linker-defined app flash region), and the only other access to it
-    // is `loader`'s read-only `&'static [u8]` scan above -- see this
-    // section's comment and `RamNonvolatileStorage::new_at()`'s safety doc.
+    // SAFETY: `app_flash_cells` is valid for the life of the kernel (it's
+    // the linker-defined app flash region), and its cells permit writes. The
+    // only other access to it is through the kernel's flash claims, which only
+    // read it -- see this section's comment and
+    // `RamNonvolatileStorage::new_at()`'s safety doc. As on other boards,
+    // nothing yet prevents a write while the kernel borrows the same flash.
     let dynamic_app_storage =
         static_init!(ram_nonvolatile_storage::RamNonvolatileStorage, unsafe {
             ram_nonvolatile_storage::RamNonvolatileStorage::new_at(
-                core::ptr::slice_from_raw_parts_mut(
-                    core::ptr::addr_of!(_sapps).cast_mut(),
-                    core::ptr::addr_of!(_eapps) as usize - core::ptr::addr_of!(_sapps) as usize,
-                ),
+                core::ptr::from_ref(app_flash_cells).cast_mut() as *mut [u8],
                 ram_nonvolatile_storage::AddressMode::Absolute,
             )
         });

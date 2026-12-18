@@ -24,8 +24,8 @@
 //! [`RamNonvolatileStorage::new_at()`] lets an instance stand in for a
 //! region that something else also holds a `&'static [u8]` over -- this
 //! board uses it that way for the app flash region (`_sapps`..`_eapps`),
-//! which `SequentialProcessLoaderMachine` keeps a live `&'static [u8]` to
-//! for as long as the kernel runs. Accessing that memory through a `&mut
+//! parts of which the kernel borrows as `&'static [u8]` through its flash
+//! claims for as long as the kernel runs. Accessing that memory through a `&mut
 //! [u8]` here (a second, mutable, live-for-a-scope reference to bytes
 //! another live shared reference already points at) would be exactly the
 //! aliasing a real flash-backed implementation doesn't run into -- on real
