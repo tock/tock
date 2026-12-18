@@ -27,6 +27,8 @@ use kernel::introspection::KernelInfo;
 use kernel::process::{ProcessPrinter, ProcessPrinterContext, State};
 use kernel::utilities::binary_write::BinaryWrite;
 
+use crate::write_to_binary::WriteToBinaryOffsetWrapper;
+
 /// Buffer to hold outgoing data that is passed to the UART hardware.
 pub const WRITE_BUF_LEN: usize = 500;
 /// Buffer responses are initially held in until copied to the TX buffer and
@@ -86,6 +88,10 @@ enum WriterState {
     ProcessPrint {
         process_id: ProcessId,
         context: Option<ProcessPrinterContext>,
+    },
+    ProcessPrintFull {
+        process_id: ProcessId,
+        offset: usize,
     },
     List {
         index: isize,
@@ -551,6 +557,9 @@ impl<
                 process_id,
                 context,
             },
+            WriterState::ProcessPrintFull { process_id, offset } => {
+                WriterState::ProcessPrintFull { process_id, offset }
+            }
             WriterState::List { index, total } => {
                 // Next state just increments index, unless we are at end in
                 // which next state is just the empty state.
@@ -688,14 +697,51 @@ impl<
                                     context: new_context,
                                 });
                             } else {
-                                self.writer_state.replace(WriterState::Empty);
-                                // As setting the next state here to Empty does not
-                                // go through this match again before reading a new command,
-                                // we have to print the prompt here.
-                                self.prompt();
+                                // Overview is done, print the full process
+                                // details next.
+                                self.writer_state.replace(WriterState::ProcessPrintFull {
+                                    process_id,
+                                    offset: 0,
+                                });
                             }
                         }
                     });
+            }
+            WriterState::ProcessPrintFull { process_id, offset } => {
+                let mut more = false;
+                self.kernel
+                    .process_each_capability(&self.capability, |process| {
+                        if process_id == process.processid() {
+                            let mut console_writer = ConsoleWriter::new();
+                            // `print_full_process()` writes all of its output
+                            // synchronously. The wrapper skips the first
+                            // `offset` bytes and stops once `console_writer`
+                            // is full, so we send one buffer-sized chunk per
+                            // transmit and resume from the new index.
+                            let mut wrapper = WriteToBinaryOffsetWrapper::new(&mut console_writer);
+                            wrapper.set_offset(offset);
+                            process.print_full_process(&mut wrapper);
+                            let next_offset = wrapper.get_index();
+                            more = wrapper.bytes_remaining();
+
+                            let _ = self.write_bytes(&(console_writer.buf)[..console_writer.size]);
+
+                            if more {
+                                self.writer_state.replace(WriterState::ProcessPrintFull {
+                                    process_id,
+                                    offset: next_offset,
+                                });
+                            }
+                        }
+                    });
+                if !more {
+                    // Done, or the process no longer exists.
+                    self.writer_state.replace(WriterState::Empty);
+                    // As setting the next state here to Empty does not
+                    // go through this match again before reading a new command,
+                    // we have to print the prompt here.
+                    self.prompt();
+                }
             }
             WriterState::List { index, total: _ } => {
                 let mut local_index = -1;
