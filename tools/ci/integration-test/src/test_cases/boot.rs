@@ -19,6 +19,10 @@ static TEST: TestCase = TestCase {
         // entering the kernel's main loop:
         let messages: &[&str] = match ctx.board().name {
             "hifive1_qemu" => &["HiFive1 initialization complete.", "Entering main loop."],
+            "qemu_rv32_virt" => &[
+                "QEMU RISC-V 32-bit \"virt\" machine, initialization complete.",
+                "Entering main loop.",
+            ],
             _ => &["Entering main loop"],
         };
 

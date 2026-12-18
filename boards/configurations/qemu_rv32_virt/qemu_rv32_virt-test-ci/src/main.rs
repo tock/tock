@@ -710,7 +710,7 @@ pub unsafe fn main() {
     );
     loader.set_client(platform);
 
-    debug!("Starting main kernel loop.");
+    debug!("Entering main loop.");
 
     board_kernel.kernel_loop(
         platform,
