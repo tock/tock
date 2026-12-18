@@ -7,6 +7,7 @@ mod steps;
 mod util;
 
 // Test definitions in modules:
+mod app_loader_ymodem;
 mod boot;
 mod button_print;
 mod c_hello_and_printf_long;
@@ -74,6 +75,11 @@ pub enum Requirement {
     /// The test can send key events through
     /// [`Qemu::send_key_event`](crate::boards::families::qemu::Qemu::send_key_event).
     VirtioKeyboard,
+    /// The board has a second UART.
+    ///
+    /// The test can access it through
+    /// [`Qemu::second_uart`](crate::boards::families::qemu::Qemu::second_uart).
+    SecondUart,
     /// The kernel runs a process console on its console UART.
     ProcessConsole,
     /// The kernel has the IPC driver.
@@ -94,6 +100,7 @@ impl Requirement {
             Requirement::Uart => "console",
             Requirement::ScreenCapture => "ScreenCapture",
             Requirement::VirtioKeyboard => "VirtioKeyboard",
+            Requirement::SecondUart => "SecondUart",
             Requirement::ProcessConsole => "ProcessConsole",
             Requirement::IpcDriver => "IpcDriver",
             Requirement::ShaDriver => "ShaDriver",

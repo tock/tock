@@ -133,7 +133,10 @@ pub struct Ctx<'a> {
 
 impl Ctx<'_> {
     /// Charge `time` against the budget of the running `Within` step.
-    fn charge(&mut self, time: Duration) -> Result<()> {
+    ///
+    /// Code of a `Within` step must charge the time it spends by itself (e.g.,
+    /// to transfer a file), before spending it.
+    pub fn charge(&mut self, time: Duration) -> Result<()> {
         // This logic is over-engineered right now, but is used to calculate
         // hardware reservations once Treadmill support lands.
         //
@@ -181,7 +184,6 @@ impl Ctx<'_> {
 
     /// Return the TAB of `app`, one of [`TestCase::apps`] or
     /// [`TestCase::build_only_apps`].
-    #[expect(dead_code, reason = "no test uses build-only apps yet")]
     pub fn tab(&self, app: App) -> Result<&Path> {
         self.tabs
             .iter()

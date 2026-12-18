@@ -5,6 +5,7 @@
 use super::steps::{Expect, Within};
 use super::{Requirement, TESTS, TestCase};
 use crate::boards::an385_qemu::AN385_QEMU;
+use crate::boards::an386_appload_qemu::AN386_APPLOAD_QEMU;
 use crate::boards::an386_qemu::AN386_QEMU;
 use crate::boards::hifive1_qemu::HIFIVE1_QEMU;
 use std::time::Duration;
@@ -22,6 +23,10 @@ static TEST: TestCase = TestCase {
         ),
         (
             &AN386_QEMU,
+            "the panic handler panics recursively in the HardFault handler",
+        ),
+        (
+            &AN386_APPLOAD_QEMU,
             "the panic handler panics recursively in the HardFault handler",
         ),
         (

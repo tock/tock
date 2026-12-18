@@ -11,12 +11,14 @@
 //! line in this harness.
 //!
 //! The harness writes the kernel and apps to its own flash file using
-//! tockloader. It communicates with QEMU over two Unix sockets which it adds to
-//! the command line, for QEMU's QMP monitor and the board's console.
+//! tockloader. It communicates with QEMU over Unix sockets which it adds to the
+//! command line, for QEMU's QMP monitor, the board's console and its second UART
+//! (if it has one).
 
 use crate::boards::helpers::console_buffer::ConsoleBuffer;
 use crate::boards::helpers::tockloader;
 use crate::boards::{Board, Dut, Timing, Uart};
+use crate::test_cases::Requirement;
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
 use log::info;
@@ -101,6 +103,8 @@ pub struct Qemu {
     make: Option<Child>,
     qmp: Option<BufReader<UnixStream>>,
     console: Option<UnixStream>,
+    /// Second UART, for boards with [`Requirement::SecondUart`].
+    second_uart: Option<UnixStream>,
     output: ConsoleBuffer,
 }
 
@@ -114,6 +118,7 @@ impl Qemu {
             make: None,
             qmp: None,
             console: None,
+            second_uart: None,
             output: ConsoleBuffer::new(),
         }
     }
@@ -122,8 +127,8 @@ impl Qemu {
     /// is retried until `deadline`.
     ///
     /// QEMU only creates each socket once the previous one is connected.
-    fn connect(&mut self, paths: [&Path; 2], deadline: Instant) -> Result<[UnixStream; 2]> {
-        let mut streams = [None, None];
+    fn connect(&mut self, paths: &[PathBuf], deadline: Instant) -> Result<Vec<UnixStream>> {
+        let mut streams: Vec<Option<UnixStream>> = paths.iter().map(|_| None).collect();
         loop {
             for (stream, path) in streams.iter_mut().zip(paths) {
                 if stream.is_none() {
@@ -131,7 +136,7 @@ impl Qemu {
                 }
             }
             if streams.iter().all(Option::is_some) {
-                return Ok(streams.map(Option::unwrap));
+                return Ok(streams.into_iter().map(Option::unwrap).collect());
             }
             if let Some(Ok(Some(status))) = self.make.as_mut().map(Child::try_wait) {
                 bail!("make run exited ({status})");
@@ -177,6 +182,15 @@ impl Qemu {
             json!({ "events": [{ "type": "key", "data": event }] }),
         )
     }
+
+    /// Return the board's second UART, for boards with
+    /// [`Requirement::SecondUart`].
+    pub fn second_uart(&mut self) -> Result<&mut UnixStream> {
+        match &mut self.second_uart {
+            Some(uart) => Ok(uart),
+            None => bail!("{} has no second UART, or is not running", self.board),
+        }
+    }
 }
 
 impl Dut for Qemu {
@@ -213,20 +227,32 @@ impl Dut for Qemu {
             }
         };
 
-        // QEMU only starts once both sockets are connected. `-S` then keeps the
+        // QEMU only starts once all sockets are connected. `-S` then keeps the
         // CPU paused until the `cont` command below:
-        let qmp = dir.join("qmp");
-        let console = dir.join("console");
+        let mut sockets = vec![dir.join("qmp"), dir.join("console")];
         // `-display none` avoids having a window system for QEMU. Screenshots
         // drawn on a guest display work regardless:
-        let extra = format!(
+        let mut extra = format!(
             "-display none \
              -qmp unix:{},server=on \
              -chardev socket,id=console,path={},server=on \
-             -serial chardev:console -S",
-            qmp.display(),
-            console.display()
+             -serial chardev:console",
+            sockets[0].display(),
+            sockets[1].display()
         );
+        if self
+            .board
+            .meets_requirements
+            .contains(&Requirement::SecondUart)
+        {
+            let path = dir.join("uart1");
+            extra += &format!(
+                " -chardev socket,id=uart1,path={},server=on -serial chardev:uart1",
+                path.display()
+            );
+            sockets.push(path);
+        }
+        extra += " -S";
         let make = Command::new("make")
             .arg("-C")
             .arg(self.tock.join(self.board.dir))
@@ -241,7 +267,9 @@ impl Dut for Qemu {
         self.make = Some(make);
 
         let deadline = Instant::now() + self.board.timing.flash;
-        let [qmp, console] = self.connect([&qmp, &console], deadline)?;
+        let mut streams = self.connect(&sockets, deadline)?.into_iter();
+        let (qmp, console) = (streams.next().unwrap(), streams.next().unwrap());
+        self.second_uart = streams.next();
         console.set_nonblocking(true)?;
         self.console = Some(console);
         qmp.set_read_timeout(Some(QMP_TIMEOUT))?;
@@ -256,6 +284,7 @@ impl Dut for Qemu {
     fn reset(&mut self) -> Result<()> {
         self.qmp = None;
         self.console = None;
+        self.second_uart = None;
         if let Some(mut make) = self.make.take() {
             let _ = killpg(Pid::from_raw(make.id() as i32), Signal::SIGTERM);
             let _ = make.wait();

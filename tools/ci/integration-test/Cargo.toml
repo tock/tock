@@ -21,3 +21,5 @@ sha2 = { version = "0.10", default-features = false }
 tempfile = { version = "3", default-features = false }
 nix = { version = "0.31", features = ["signal"] }
 linkme = "0.3"
+rzsz = "0.1.8"
+tar = { version = "0.4", default-features = false }

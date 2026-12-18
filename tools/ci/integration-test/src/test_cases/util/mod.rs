@@ -4,5 +4,6 @@
 
 //! Helpers shared by multiple tests.
 
+pub mod dynamic_app_loading;
 pub mod process_console;
 pub mod screen;
