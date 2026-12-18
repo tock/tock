@@ -433,8 +433,8 @@ unsafe impl ReadableProcessBuffer for ReadOnlyProcessBuffer {
     /// memory.
     ///
     /// TODO(strict-prov): [allow-ro-enter] A buffer may point into process
-    /// flash. Read it through the process's flash token, and fail if that
-    /// token is with a writer, rather than through `self.ptr`.
+    /// flash. Read it through the process's flash claim, and fail if that
+    /// claim is with a writer, rather than through `self.ptr`.
     fn enter<F, R>(&self, fun: F) -> Result<R, process::Error>
     where
         F: FnOnce(&ReadableProcessSlice) -> R,

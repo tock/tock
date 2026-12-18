@@ -24,7 +24,7 @@ use crate::process::{Process, ShortId};
 use crate::process_binary::{ProcessBinary, ProcessBinaryError};
 use crate::process_checker::AcceptedCredential;
 use crate::process_checker::{AppIdPolicy, ProcessCheckError, ProcessCheckerMachine};
-use crate::process_flash::ReadOnlyFlashToken;
+use crate::process_flash::ReadOnlyFlashClaim;
 use crate::process_policies::ProcessFaultPolicy;
 use crate::process_policies::ProcessStandardStoragePermissionsPolicy;
 use crate::process_standard::ProcessStandard;
@@ -144,12 +144,12 @@ pub fn load_processes<C: Chip>(
     fault_policy: &'static dyn ProcessFaultPolicy,
     _capability_management: &dyn ProcessManagementCapability,
 ) -> Result<(), ProcessLoadError> {
-    // SAFETY: Nothing writes process flash through tokens loaded by this
-    // function: it creates processes, which never move their tokens to a
+    // SAFETY: Nothing writes process flash through claims loaded by this
+    // function: it creates processes, which never move their claims to a
     // writer.
     // TODO(strict-prov): Boards still pass app flash to this function as a
-    // shared slice. Move them to tokens.
-    let app_flash = unsafe { ReadOnlyFlashToken::from_static_slice(app_flash) };
+    // shared slice. Move them to claims.
+    let app_flash = unsafe { ReadOnlyFlashClaim::from_static_slice(app_flash) };
     load_processes_from_flash::<C, ProcessStandardDebugFull>(
         kernel,
         chip,
@@ -191,7 +191,7 @@ pub fn load_processes<C: Chip>(
 fn load_processes_from_flash<C: Chip, D: ProcessStandardDebug + 'static>(
     kernel: &'static Kernel,
     chip: &'static C,
-    app_flash: ReadOnlyFlashToken,
+    app_flash: ReadOnlyFlashClaim,
     app_memory: *mut [u8],
     fault_policy: &'static dyn ProcessFaultPolicy,
 ) -> Result<(), ProcessLoadError> {
@@ -302,8 +302,8 @@ fn load_processes_from_flash<C: Chip, D: ProcessStandardDebug + 'static>(
 /// Returns the rest of `flash`, after this process binary, along with the
 /// result.
 fn discover_process_binary(
-    flash: ReadOnlyFlashToken,
-) -> Result<(ReadOnlyFlashToken, ProcessBinary), (ReadOnlyFlashToken, ProcessBinaryError)> {
+    flash: ReadOnlyFlashClaim,
+) -> Result<(ReadOnlyFlashClaim, ProcessBinary), (ReadOnlyFlashClaim, ProcessBinaryError)> {
     if config::CONFIG.debug_load_processes {
         debug!(
             "Looking for process binary in flash={:#010X}-{:#010X}",
@@ -514,13 +514,13 @@ pub struct SequentialProcessLoaderMachine<'a, C: Chip + 'static, D: ProcessStand
     proc_binaries: MapCell<&'static mut [Option<ProcessBinary>]>,
     /// Total available flash for process binaries on this board.
     ///
-    /// TODO(strict-prov): [unused-flash] This token aliases `flash` and every
-    /// process binary's token. Dynamic process loading reads the whole bank,
-    /// and takes new process binaries from it, through this token. Instead,
+    /// TODO(strict-prov): [unused-flash] This claim aliases `flash` and every
+    /// process binary's claim. Dynamic process loading reads the whole bank,
+    /// and takes new process binaries from it, through this claim. Instead,
     /// the loader should own only the unused flash, in a pool.
-    flash_bank: ReadOnlyFlashToken,
+    flash_bank: ReadOnlyFlashClaim,
     /// Flash memory region to load processes from.
-    flash: MapCell<ReadOnlyFlashToken>,
+    flash: MapCell<ReadOnlyFlashClaim>,
     /// Memory available to assign to applications.
     app_memory: MapCell<*mut [u8]>,
     /// Mechanism for generating async callbacks.
@@ -551,7 +551,7 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
         proc_binaries: &'static mut [Option<ProcessBinary>],
         kernel: &'static Kernel,
         chip: &'static C,
-        flash: ReadOnlyFlashToken,
+        flash: ReadOnlyFlashClaim,
         app_memory: &'static mut [u8],
         fault_policy: &'static dyn ProcessFaultPolicy,
         storage_policy: &'static dyn ProcessStandardStoragePermissionsPolicy<C, D>,
@@ -559,12 +559,12 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
         _capability_management: &dyn ProcessManagementCapability,
     ) -> Self {
         // SAFETY: Dynamic binary storage and the app flash driver both write
-        // this flash, by address. No borrow of a token starts a write, but
+        // this flash, by address. No borrow of a claim starts a write, but
         // nothing yet enforces that a write already in progress completes
         // before the flash is borrowed. The same was true when these were
         // `&'static [u8]`.
         // TODO(strict-prov): [unused-flash] [appflash-take] Remove this alias,
-        // and have both writers hold the token for the range they write.
+        // and have both writers hold the claim for the range they write.
         let flash_bank = unsafe { flash.alias() };
         Self {
             deferred_call: DeferredCall::new(),
@@ -1238,7 +1238,7 @@ impl<'a, C: Chip, D: ProcessStandardDebug> SequentialProcessLoaderMachine<'a, C,
     ) -> Result<(), ProcessLoadError> {
         let process_address = app_address - self.flash_bank.as_ptr() as usize;
         // SAFETY: As for `flash_bank`, in `new`.
-        // TODO(strict-prov): [unused-flash] The new process binary's token
+        // TODO(strict-prov): [unused-flash] The new process binary's claim
         // should come from the pool of unused flash.
         let process_flash = unsafe { self.flash_bank.alias() }
             .split_at(process_address)

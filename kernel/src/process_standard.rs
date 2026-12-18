@@ -32,7 +32,7 @@ use crate::process::{ProcessAddresses, ProcessSizes, ShortId};
 use crate::process::{State, StoppedState};
 use crate::process_binary::ProcessBinaryError;
 use crate::process_checker::AcceptedCredential;
-use crate::process_flash::{ProgrammableFlashToken, ReadOnlyFlashToken};
+use crate::process_flash::{ProgrammableFlashClaim, ReadOnlyFlashClaim};
 use crate::process_loading::ProcessLoadError;
 use crate::process_policies::ProcessFaultPolicy;
 use crate::process_policies::ProcessStandardStoragePermissionsPolicy;
@@ -503,17 +503,17 @@ pub struct ProcessStandard<'a, C: 'static + Chip, D: 'static + ProcessStandardDe
 
     /// The start of the process's flash: the TBF header and the protected
     /// region. The process only reads this part.
-    flash_header: ReadOnlyFlashToken,
+    flash_header: ReadOnlyFlashClaim,
 
     /// The rest of the process's flash, which the process may write through
     /// the app flash driver.
     ///
     /// TODO(strict-prov): [appflash-take] The app flash driver should take
-    /// this token to write the region, rather than writing by address.
+    /// this claim to write the region, rather than writing by address.
     ///
     /// TODO(strict-prov): [tbf-offsets] This range includes the footers, which
     /// `footers` and `credential` still borrow as `'static`.
-    flash_app: ProgrammableFlashToken,
+    flash_app: ProgrammableFlashClaim,
 
     /// The footers of the process binary (may be zero-sized), which are metadata
     /// about the process not covered by integrity. Used, among other things, to
@@ -1584,7 +1584,7 @@ impl<C: Chip, D: 'static + ProcessStandardDebug> Process for ProcessStandard<'_,
                 //
                 // TODO(strict-prov): [ctx-switch-borrow] [split-sections] The
                 // process reads and executes its flash while it runs. Borrow
-                // all of its flash tokens for the switch, and pass a pointer
+                // all of its flash claims for the switch, and pass a pointer
                 // derived from them into the context switch.
                 unsafe {
                     let (switch_reason, optional_stack_pointer) = self
@@ -1816,7 +1816,7 @@ impl<C: 'static + Chip, D: 'static + ProcessStandardDebug> ProcessStandard<'_, C
 
         // Split the process's flash into the TBF header and protected region,
         // which the process only reads, and the rest, which it may write.
-        // TODO(strict-prov): [unused-flash] Return the flash tokens on error, as
+        // TODO(strict-prov): [unused-flash] Return the flash claims on error, as
         // for `remaining_memory`, so that the pool can reclaim them.
         let flash_start = pb.flash.as_ptr();
         let flash_len = pb.flash.len();
@@ -2782,7 +2782,7 @@ impl<C: 'static + Chip, D: 'static + ProcessStandardDebug> ProcessStandard<'_, C
     ///
     /// TODO(strict-prov): [flash-addrs] Once the app flash driver can take
     /// `flash_app` away, store the process's flash range as plain addresses
-    /// instead, so it is available while the driver holds the token.
+    /// instead, so it is available while the driver holds the claim.
     fn flash_end(&self) -> usize {
         self.flash_app
             .as_ptr()

@@ -2,52 +2,54 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//! Ownership tokens for ranges of flash.
+//! Ownership claims for ranges of flash.
 //!
 //! A board claims its application flash once, typically with
 //! [`claim_linker_region!`](crate::utilities::helpers::claim_linker_region),
-//! and creates a single [`ReadOnlyFlashToken`] covering all of it. The kernel
-//! splits that token into disjoint ranges and moves each one to its owner:
+//! and creates a single [`ReadOnlyFlashClaim`] covering all of it. The kernel
+//! splits that claim into disjoint ranges and moves each one to its owner:
 //! first a process binary in the loader, then the live process created from it.
+//! Below, the *claimed region* is all of the flash the board claimed, and a
+//! *claim* is a [`FlashClaim`] for one range of it.
 //!
-//! A token is the only way to access the flash memory it covers, and it is not
-//! `Copy`. Every token keeps a pointer to the root of the claimed region, and
-//! derives its own pointers from that root, so tokens can be split and merged
+//! A claim is the only way to access the flash memory it covers, and it is not
+//! `Copy`. Every claim keeps a pointer to the root of the claimed region, and
+//! derives its own pointers from that root, so claims can be split and merged
 //! again without narrowing their provenance.
 //!
-//! A token lends its bytes through [`FlashToken::with_bytes`], only for the
+//! A claim lends its bytes through [`FlashClaim::with_bytes`], only for the
 //! duration of a closure, never as a returned reference, so its owner can
-//! later move the token elsewhere. Until the rest of the kernel borrows flash
-//! through tokens, a few `pub(crate)` escape hatches, marked
+//! later move the claim elsewhere. Until the rest of the kernel borrows flash
+//! through claims, a few `pub(crate)` escape hatches, marked
 //! `TODO(strict-prov)`, break these rules.
 //!
-//! A `FlashToken<M>` has one of three modes, exposed as aliases:
+//! A `FlashClaim<M>` has one of three modes, exposed as aliases:
 //!
-//! - [`ReadOnlyFlashToken`]: may only be borrowed.
-//! - [`ProgrammableFlashToken`]: may also be moved to a *writer*, meaning
-//!   anything that modifies the flash through a pointer from the token, such
+//! - [`ReadOnlyFlashClaim`]: may only be borrowed.
+//! - [`ProgrammableFlashClaim`]: may also be moved to a *writer*, meaning
+//!   anything that modifies the flash through a pointer from the claim, such
 //!   as a flash controller and its driver.
-//! - [`WritingFlashToken`]: held by a writer while a write is in progress. It
+//! - [`WritingFlashClaim`]: held by a writer while a write is in progress. It
 //!   is the only mode that gives out a pointer for writing, and the only one
 //!   that cannot be borrowed.
 //!
 //! A write follows the same pattern as a DMA buffer
 //! ([`DmaSliceMut`](crate::utilities::dma_slice::DmaSliceMut)). The writer
-//! calls [`FlashToken::start_write`], which issues a release fence and returns
-//! a `WritingFlashToken`. Once the write is complete, it calls the `unsafe`
-//! [`FlashToken::finish_write`], which issues an acquire fence and returns the
-//! `ProgrammableFlashToken`.
+//! calls [`FlashClaim::start_write`], which issues a release fence and returns
+//! a `WritingFlashClaim`. Once the write is complete, it calls the `unsafe`
+//! [`FlashClaim::finish_write`], which issues an acquire fence and returns the
+//! `ProgrammableFlashClaim`.
 //!
-//! Possession of a token and its mode provide two separate guarantees:
+//! Possession of a claim and its mode provide two separate guarantees:
 //!
 //! - Possession provides soundness: no Rust code can borrow memory while it is
-//!   being written, because the writer holds the only token for it, in a mode
+//!   being written, because the writer holds the only claim for it, in a mode
 //!   that cannot be borrowed.
 //! - The mode provides authority: whether the owner may cause the flash to be
 //!   rewritten at all. For example, a credential checker given a read-only
-//!   token can borrow the flash but cannot cause it to be rewritten. Any owner
-//!   may give up this authority, with [`FlashToken::into_read_only`], but only
-//!   the kernel can grant it, by converting a read-only token into a
+//!   claim can borrow the flash but cannot cause it to be rewritten. Any owner
+//!   may give up this authority, with [`FlashClaim::into_read_only`], but only
+//!   the kernel can grant it, by converting a read-only claim into a
 //!   programmable one.
 
 use core::cell::UnsafeCell;
@@ -57,57 +59,57 @@ use core::ptr::NonNull;
 
 use crate::platform::dma_fence::DmaFence;
 
-/// The modes of a [`FlashToken`]. The types are public, so they may appear in
+/// The modes of a [`FlashClaim`]. The types are public, so they may appear in
 /// the public aliases, but this module is private, so code outside the kernel
 /// can name a mode only through those aliases.
 mod mode {
-    /// The mode of a token whose owner may only borrow its range.
+    /// The mode of a claim whose owner may only borrow its range.
     pub enum ReadOnly {}
 
-    /// The mode of a token whose owner may also move it to a writer.
+    /// The mode of a claim whose owner may also move it to a writer.
     pub enum Programmable {}
 
-    /// The mode of a token that a writer holds while a write is in progress.
+    /// The mode of a claim that a writer holds while a write is in progress.
     pub enum Writing {}
 
-    /// The modes whose tokens may be borrowed.
+    /// The modes whose claims may be borrowed.
     pub trait Borrowable {}
     impl Borrowable for ReadOnly {}
     impl Borrowable for Programmable {}
 }
 use mode::{Borrowable, Programmable, ReadOnly, Writing};
 
-/// A token for a range of a claimed flash region, in mode `M`.
+/// A claim for a range of a claimed flash region, in mode `M`.
 ///
-/// Tokens own disjoint ranges and are not `Copy`. `M` is `ReadOnly`,
+/// Claims own disjoint ranges and are not `Copy`. `M` is `ReadOnly`,
 /// `Programmable`, or `Writing`.
-pub struct FlashToken<M> {
-    // Every token's range lies within the claimed region, and no two tokens
+pub struct FlashClaim<M> {
+    // Every claim's range lies within the claimed region, and no two claims
     // own the same byte, except as `alias` allows. Every struct literal in
     // this module must uphold this; `with_bytes` relies on it.
     /// The start of the claimed region, with provenance for all of it.
     root: NonNull<UnsafeCell<u8>>,
-    /// The offset of this token's range from `root`.
+    /// The offset of this claim's range from `root`.
     start: usize,
-    /// The length of this token's range in bytes.
+    /// The length of this claim's range in bytes.
     len: usize,
     _mode: PhantomData<M>,
 }
 
-/// A token for a range of flash that its owner may only borrow.
-pub type ReadOnlyFlashToken = FlashToken<ReadOnly>;
+/// A claim for a range of flash that its owner may only borrow.
+pub type ReadOnlyFlashClaim = FlashClaim<ReadOnly>;
 
-/// A token for a range of flash that its owner may borrow, or move to a writer.
-pub type ProgrammableFlashToken = FlashToken<Programmable>;
+/// A claim for a range of flash that its owner may borrow, or move to a writer.
+pub type ProgrammableFlashClaim = FlashClaim<Programmable>;
 
-/// A token for a range of flash that a writer is writing.
+/// A claim for a range of flash that a writer is writing.
 ///
 /// Dropping it leaks the range, which is safe even if a write is still in
 /// progress.
-pub type WritingFlashToken = FlashToken<Writing>;
+pub type WritingFlashClaim = FlashClaim<Writing>;
 
-impl<M> FlashToken<M> {
-    /// Return a pointer to the start of the token's range.
+impl<M> FlashClaim<M> {
+    /// Return a pointer to the start of the claim's range.
     pub fn as_ptr(&self) -> *const u8 {
         // `start` is within the claimed region, so this stays in bounds.
         // `wrapping_add` avoids an `unsafe` `add`.
@@ -118,27 +120,27 @@ impl<M> FlashToken<M> {
             .cast()
     }
 
-    /// Return the length of the token's range in bytes.
+    /// Return the length of the claim's range in bytes.
     pub fn len(&self) -> usize {
         self.len
     }
 
-    /// Return whether the token's range is empty.
+    /// Return whether the claim's range is empty.
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
-    /// Split the token into `[0, mid)` and `[mid, len)` of its range.
+    /// Split the claim into `[0, mid)` and `[mid, len)` of its range.
     ///
-    /// Returns the token unchanged if `mid` is greater than its length.
+    /// Returns the claim unchanged if `mid` is greater than its length.
     pub fn split_at(self, mid: usize) -> Result<(Self, Self), Self> {
         if mid > self.len {
             return Err(self);
         }
-        // The two halves partition this token's range, which is consumed.
+        // The two halves partition this claim's range, which is consumed.
         Ok((
-            FlashToken { len: mid, ..self },
-            FlashToken {
+            FlashClaim { len: mid, ..self },
+            FlashClaim {
                 start: self.start + mid,
                 len: self.len - mid,
                 ..self
@@ -146,52 +148,52 @@ impl<M> FlashToken<M> {
         ))
     }
 
-    /// Merge the token with `other`, which must start where this one ends.
+    /// Merge the claim with `other`, which must start where this one ends.
     ///
-    /// Returns both tokens unchanged if they are not from the same claimed
+    /// Returns both claims unchanged if they are not from the same claimed
     /// region, or are not adjacent.
     pub fn merge(self, other: Self) -> Result<Self, (Self, Self)> {
         // Once the roots match, both ranges lie within the same claimed
         // region, so this does not overflow. The merged range is exactly the
-        // union of the two consumed tokens' ranges.
+        // union of the two consumed claims' ranges.
         if self.root != other.root || self.start + self.len != other.start {
             return Err((self, other));
         }
-        Ok(FlashToken {
+        Ok(FlashClaim {
             len: self.len + other.len,
             ..self
         })
     }
 }
 
-impl<M: Borrowable> FlashToken<M> {
-    /// Lend the token's range to `f`, as a shared slice.
+impl<M: Borrowable> FlashClaim<M> {
+    /// Lend the claim's range to `f`, as a shared slice.
     pub fn with_bytes<R>(&self, f: impl FnOnce(&[u8]) -> R) -> R {
         // SAFETY:
         // - The pointer is non-null (`root` is `NonNull`), aligned (`u8`), and
-        //   derived from the root, so it has provenance for the token's range,
+        //   derived from the root, so it has provenance for the claim's range,
         //   which lies within the claimed region.
         // - The claimed region is initialized (see `new`, and
         //   `from_static_slice`'s `&[u8]`).
         // - The range lies within the claimed region, which is itself a valid
         //   slice, so its length is at most `isize::MAX`.
-        // - Nothing writes the range while the slice lives: this token is the
+        // - Nothing writes the range while the slice lives: this claim is the
         //   only one for it (or the caller of `alias` ensures nothing writes
-        //   it), it is not a `WritingFlashToken`, and the borrow of `self`
+        //   it), it is not a `WritingFlashClaim`, and the borrow of `self`
         //   keeps it from being converted into one.
         f(unsafe { core::slice::from_raw_parts(self.as_ptr(), self.len) })
     }
 }
 
-impl FlashToken<ReadOnly> {
-    /// Create a token for all of a claimed region of flash.
+impl FlashClaim<ReadOnly> {
+    /// Create a claim for all of a claimed region of flash.
     ///
     /// # Safety
     ///
     /// - Every byte of `cells` is initialized, for example because it was
     ///   erased or programmed before the kernel started.
-    /// - This is the only token created from `cells`, and nothing accesses
-    ///   `cells` except through this token and tokens derived from it (split,
+    /// - This is the only claim created from `cells`, and nothing accesses
+    ///   `cells` except through this claim and claims derived from it (split,
     ///   merged, or converted).
     pub unsafe fn new(cells: &'static [UnsafeCell<MaybeUninit<u8>>]) -> Self {
         Self {
@@ -202,16 +204,16 @@ impl FlashToken<ReadOnly> {
         }
     }
 
-    /// Convert the token into one that may be moved to a writer.
+    /// Convert the claim into one that may be moved to a writer.
     ///
     /// This grants the authority to have the range rewritten, so only the
-    /// kernel may call it: outside the kernel, a read-only token stays
+    /// kernel may call it: outside the kernel, a read-only claim stays
     /// read-only.
     ///
     /// TODO(strict-prov): [into-programmable] To be callable outside the
     /// kernel, this will need a capability.
-    pub(crate) fn into_programmable(self) -> ProgrammableFlashToken {
-        FlashToken {
+    pub(crate) fn into_programmable(self) -> ProgrammableFlashClaim {
+        FlashClaim {
             root: self.root,
             start: self.start,
             len: self.len,
@@ -219,11 +221,11 @@ impl FlashToken<ReadOnly> {
         }
     }
 
-    /// Borrow the token's range for the rest of the program.
+    /// Borrow the claim's range for the rest of the program.
     ///
     /// TODO(strict-prov): [tbf-offsets] [cred-check-token] The TBF header, the
     /// footers, and the credential checker still hold `'static` borrows of
-    /// flash. Remove this once they borrow through tokens.
+    /// flash. Remove this once they borrow through claims.
     ///
     /// # Safety
     ///
@@ -235,30 +237,30 @@ impl FlashToken<ReadOnly> {
         unsafe { core::slice::from_raw_parts(self.as_ptr(), self.len) }
     }
 
-    /// Create a second token for the same range.
+    /// Create a second claim for the same range.
     ///
     /// TODO(strict-prov): [unused-flash] Dynamic process loading reads all of
     /// flash, and takes new process binaries out of it, through such a
-    /// second token. Remove this once the unused flash is held in a pool.
+    /// second claim. Remove this once the unused flash is held in a pool.
     ///
     /// # Safety
     ///
     /// Nothing may write any part of the range while it is borrowed through
-    /// [`with_bytes`](FlashToken::with_bytes) on this token, the returned
-    /// token, or any token derived from either.
+    /// [`with_bytes`](FlashClaim::with_bytes) on this claim, the returned
+    /// claim, or any claim derived from either.
     pub(crate) unsafe fn alias(&self) -> Self {
-        FlashToken { ..*self }
+        FlashClaim { ..*self }
     }
 
-    /// Create a token for flash given as a shared slice.
+    /// Create a claim for flash given as a shared slice.
     ///
-    /// TODO(strict-prov): Remove once boards claim app flash and pass a token
+    /// TODO(strict-prov): Remove once boards claim app flash and pass a claim
     /// to [`load_processes`](crate::process::load_processes).
     ///
     /// # Safety
     ///
-    /// Nothing may write `bytes` through the returned token or any token
-    /// derived from it, including through `into_programmable`. The token's
+    /// Nothing may write `bytes` through the returned claim or any claim
+    /// derived from it, including through `into_programmable`. The claim's
     /// provenance comes from a shared `&[u8]`, not from cells, so any such
     /// write would be undefined behavior.
     pub(crate) unsafe fn from_static_slice(bytes: &'static [u8]) -> Self {
@@ -271,19 +273,19 @@ impl FlashToken<ReadOnly> {
     }
 }
 
-impl FlashToken<Programmable> {
-    /// Start a write to the token's range.
+impl FlashClaim<Programmable> {
+    /// Start a write to the claim's range.
     ///
     /// Call this immediately before starting the write. `fence` makes prior Rust
     /// writes to the range visible to the writer. The writer must access the
-    /// range through [`as_mut_ptr`](FlashToken::as_mut_ptr), which carries the
+    /// range through [`as_mut_ptr`](FlashClaim::as_mut_ptr), which carries the
     /// provenance it needs.
-    pub fn start_write(self, fence: impl DmaFence) -> WritingFlashToken {
+    pub fn start_write(self, fence: impl DmaFence) -> WritingFlashClaim {
         fence.release::<u8>(core::ptr::slice_from_raw_parts_mut(
             self.as_ptr().cast_mut(),
             self.len,
         ));
-        FlashToken {
+        FlashClaim {
             root: self.root,
             start: self.start,
             len: self.len,
@@ -291,9 +293,9 @@ impl FlashToken<Programmable> {
         }
     }
 
-    /// Give up the right to move the token to a writer.
-    pub fn into_read_only(self) -> ReadOnlyFlashToken {
-        FlashToken {
+    /// Give up the right to move the claim to a writer.
+    pub fn into_read_only(self) -> ReadOnlyFlashClaim {
+        FlashClaim {
             root: self.root,
             start: self.start,
             len: self.len,
@@ -302,8 +304,8 @@ impl FlashToken<Programmable> {
     }
 }
 
-impl FlashToken<Writing> {
-    /// Return a pointer through which the writer may write the token's range.
+impl FlashClaim<Writing> {
+    /// Return a pointer through which the writer may write the claim's range.
     ///
     /// The pointer is valid for writes until [`finish_write`](Self::finish_write).
     pub fn as_mut_ptr(&self) -> *mut u8 {
@@ -312,7 +314,7 @@ impl FlashToken<Writing> {
         self.root.as_ptr().wrapping_add(self.start).cast()
     }
 
-    /// Finish a write: acquire the token's range back from the writer.
+    /// Finish a write: acquire the claim's range back from the writer.
     ///
     /// `fence` ensures that Rust observes everything the writer wrote, as for
     /// [`DmaSliceMut::take`](crate::utilities::dma_slice::DmaSliceMut::take).
@@ -322,15 +324,15 @@ impl FlashToken<Writing> {
     /// - The write is complete, as observed through an explicit memory or MMIO
     ///   read, and nothing, including the hardware, will write through a pointer
     ///   from [`as_mut_ptr`](Self::as_mut_ptr) again.
-    /// - The fences passed here and to [`start_write`](FlashToken::start_write)
+    /// - The fences passed here and to [`start_write`](FlashClaim::start_write)
     ///   are valid for this writer, as they would be for a DMA peripheral that
     ///   writes the range.
-    pub unsafe fn finish_write(self, fence: impl DmaFence) -> ProgrammableFlashToken {
+    pub unsafe fn finish_write(self, fence: impl DmaFence) -> ProgrammableFlashClaim {
         fence.acquire::<u8>(core::ptr::slice_from_raw_parts_mut(
             self.as_mut_ptr(),
             self.len,
         ));
-        FlashToken {
+        FlashClaim {
             root: self.root,
             start: self.start,
             len: self.len,
@@ -365,14 +367,14 @@ mod miri_tests {
         }
     }
 
-    /// Create a token for a new region, separate from every other use of this
+    /// Create a claim for a new region, separate from every other use of this
     /// macro.
     macro_rules! new_region {
         () => {{
             static FLASH: Flash = Flash::new();
             // SAFETY: Every byte is initialized, and `FLASH` is only
-            // accessible here, so it is accessed only through this token.
-            unsafe { ReadOnlyFlashToken::new(&FLASH.0) }
+            // accessible here, so it is accessed only through this claim.
+            unsafe { ReadOnlyFlashClaim::new(&FLASH.0) }
         }};
     }
 
@@ -385,7 +387,7 @@ mod miri_tests {
     }
 
     // SAFETY: The simulated flash controller is ordinary code on the same
-    // thread, using a pointer from the token, so release and acquire hold
+    // thread, using a pointer from the claim, so release and acquire hold
     // without any synchronization. `TestFence` is private to these tests, so it
     // is never used with real hardware.
     unsafe impl DmaFence for TestFence<'_> {
@@ -400,31 +402,31 @@ mod miri_tests {
         }
     }
 
-    /// Write `value` to byte `offset` of the token's range, as a flash
+    /// Write `value` to byte `offset` of the claim's range, as a flash
     /// controller would, and check that both fences are issued.
-    fn write(token: ProgrammableFlashToken, offset: usize, value: u8) -> ProgrammableFlashToken {
+    fn write(claim: ProgrammableFlashClaim, offset: usize, value: u8) -> ProgrammableFlashClaim {
         let (releases, acquires) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let fence = TestFence {
-            range: (token.as_ptr().addr(), token.len()),
+            range: (claim.as_ptr().addr(), claim.len()),
             releases: &releases,
             acquires: &acquires,
         };
 
-        let writing = token.start_write(fence);
+        let writing = claim.start_write(fence);
         assert_eq!(releases.load(Ordering::Relaxed), 1);
         assert_eq!(acquires.load(Ordering::Relaxed), 0);
 
         assert!(offset < writing.len());
         // SAFETY: `offset` is within the range, which only `writing` covers,
-        // or which is not borrowed if the token was aliased.
+        // or which is not borrowed if the claim was aliased.
         unsafe { writing.as_mut_ptr().add(offset).write_volatile(value) };
 
         // SAFETY: The write above is complete, and its pointer is gone. Both
         // fences are valid for this simulated controller (see `TestFence`).
-        let token = unsafe { writing.finish_write(fence) };
+        let claim = unsafe { writing.finish_write(fence) };
         assert_eq!(releases.load(Ordering::Relaxed), 1);
         assert_eq!(acquires.load(Ordering::Relaxed), 1);
-        token
+        claim
     }
 
     #[test]
@@ -437,13 +439,13 @@ mod miri_tests {
             })
         });
 
-        // Splitting at the end leaves an empty token.
+        // Splitting at the end leaves an empty claim.
         let (right, empty) = right.split_at(5).ok().unwrap();
         assert_eq!(right.len(), 5);
         assert!(empty.is_empty());
         empty.with_bytes(|bytes| assert_eq!(bytes, [0_u8; 0]));
 
-        // Splitting past the end returns the token unchanged.
+        // Splitting past the end returns the claim unchanged.
         let right = right.split_at(6).err().unwrap();
         right.with_bytes(|bytes| assert_eq!(bytes, [3, 4, 5, 6, 7]));
     }
@@ -451,7 +453,7 @@ mod miri_tests {
     #[test]
     fn split_keeps_provenance_for_region() {
         // `ProcessStandard` derives pointers into the whole process binary
-        // from the token for its header.
+        // from the claim for its header.
         let (header, _app) = new_region!().split_at(3).ok().unwrap();
         // SAFETY: Byte 5 is within the region, is initialized, and is not
         // being written.
@@ -480,7 +482,7 @@ mod miri_tests {
     }
 
     #[test]
-    fn write_leaves_other_tokens_borrowable() {
+    fn write_leaves_other_claims_borrowable() {
         let (header, app) = new_region!().split_at(3).ok().unwrap();
 
         // Write one range while the other is borrowed.
@@ -497,23 +499,23 @@ mod miri_tests {
 
     #[test]
     fn alias_permits_writes_between_borrows() {
-        let token = new_region!();
-        // SAFETY: The write below happens while neither token is borrowed.
-        let alias = unsafe { token.alias() };
+        let claim = new_region!();
+        // SAFETY: The write below happens while neither claim is borrowed.
+        let alias = unsafe { claim.alias() };
 
         alias.with_bytes(|bytes| assert_eq!(bytes[4], 4));
-        write(token.into_programmable(), 4, 0xAA);
+        write(claim.into_programmable(), 4, 0xAA);
         alias.with_bytes(|bytes| assert_eq!(bytes[4], 0xAA));
     }
 
     #[test]
     fn static_slice_permits_writes_outside_kept_borrow() {
-        let token = new_region!();
+        let claim = new_region!();
         // SAFETY: Only the first three bytes stay borrowed, and the write
         // below is outside them.
-        let header = unsafe { &token.as_static_slice()[..3] };
+        let header = unsafe { &claim.as_static_slice()[..3] };
 
-        write(token.into_programmable(), 4, 0xAA);
+        write(claim.into_programmable(), 4, 0xAA);
         assert_eq!(header, [0, 1, 2]);
     }
 }

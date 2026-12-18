@@ -12,7 +12,7 @@ use core::fmt;
 use crate::config;
 use crate::debug;
 use crate::process_checker::AcceptedCredential;
-use crate::process_flash::ReadOnlyFlashToken;
+use crate::process_flash::ReadOnlyFlashClaim;
 use crate::utilities::cells::OptionalCell;
 
 /// Errors resulting from trying to load a process binary structure from flash.
@@ -117,7 +117,7 @@ impl fmt::Debug for ProcessBinaryError {
 pub struct ProcessBinary {
     /// Process flash segment. This is the entire region of nonvolatile flash
     /// that the process occupies.
-    pub flash: ReadOnlyFlashToken,
+    pub flash: ReadOnlyFlashClaim,
 
     /// The footers of the process binary (may be zero-sized), which are metadata
     /// about the process not covered by integrity. Used, among other things, to
@@ -135,7 +135,7 @@ pub struct ProcessBinary {
 
 impl ProcessBinary {
     pub(crate) fn create(
-        app_flash_region: ReadOnlyFlashToken,
+        app_flash_region: ReadOnlyFlashClaim,
         header_length: usize,
         tbf_version: u16,
         require_kernel_version: bool,
@@ -146,7 +146,7 @@ impl ProcessBinary {
         // driver can write its footers, both by address. The same was true
         // when `flash` was a `&'static [u8]`.
         // TODO(strict-prov): [tbf-offsets] Store offsets, and borrow the header
-        // and footers through the token.
+        // and footers through the claim.
         let app_flash = unsafe { app_flash_region.as_static_slice() };
 
         // Get a slice for just the app header.
@@ -268,7 +268,7 @@ impl ProcessBinary {
         // completes, which may be asynchronous. Nothing yet enforces that
         // dynamic binary storage, which writes by address, does not write this
         // process binary in the meantime.
-        // TODO(strict-prov): [cred-check-token] Move a token for this range
+        // TODO(strict-prov): [cred-check-token] Move a claim for this range
         // through the credential checker instead.
         let flash = unsafe { self.flash.as_static_slice() };
         &flash[0..self.header.get_binary_end() as usize]

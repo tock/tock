@@ -328,12 +328,12 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
     }
     .unwrap();
     // SAFETY: QEMU initializes all of this memory before the kernel starts,
-    // and this is the only token created from these cells. Nothing else
+    // and this is the only claim created from these cells. Nothing else
     // accesses them, apart from `dynamic_app_storage` below, which writes them
     // through its own pointer.
     // TODO(strict-prov): [flash-hil] Have `dynamic_app_storage` write through
-    // a token.
-    let app_flash = unsafe { kernel::process_flash::ReadOnlyFlashToken::new(app_flash_cells) };
+    // a claim.
+    let app_flash = unsafe { kernel::process_flash::ReadOnlyFlashClaim::new(app_flash_cells) };
 
     // These symbols are defined in the standard Tock linker script.
     unsafe extern "C" {
@@ -376,7 +376,7 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
     // `app_flash` above points at -- the "range of memory where apps are
     // stored in flash" on this board (there being no real flash, that
     // range is itself just RAM `tockloader`/QEMU's `-device loader`
-    // pre-populate before boot). `loader` already holds tokens for that
+    // pre-populate before boot). `loader` already holds claims for that
     // range, and lends it as `&[u8]`, so this second
     // `RamNonvolatileStorage` is built with `new_at()` rather than `new()`:
     // it writes through raw pointers instead of a `&mut [u8]`, so it never
@@ -385,7 +385,7 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
 
     // SAFETY: `app_flash_cells` is valid for the life of the kernel (it's
     // the linker-defined app flash region), and its cells permit writes. The
-    // only other access to it is through the kernel's flash tokens, which only
+    // only other access to it is through the kernel's flash claims, which only
     // read it -- see this section's comment and
     // `RamNonvolatileStorage::new_at()`'s safety doc. As on other boards,
     // nothing yet prevents a write while the kernel borrows the same flash.

@@ -354,7 +354,7 @@ impl<'a, 'b, C: Chip + 'static, D: ProcessStandardDebug + 'static, F: Nonvolatil
 
         // Take the buffer to write with.
         let buffer = user_buffer.take();
-        // TODO(strict-prov): [unused-flash] [flash-hil] Hold the token for this
+        // TODO(strict-prov): [unused-flash] [flash-hil] Hold the claim for this
         // range of unused flash while the write is in progress, and derive the
         // address from it.
         self.flash_driver
