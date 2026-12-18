@@ -4,6 +4,7 @@
 
 use super::steps::Expect;
 use super::{App, Requirement, TESTS, TestCase};
+use crate::boards::earlgrey_cw310_qemu::EARLGREY_CW310_QEMU;
 
 /// Check that the app receives several rounds of random numbers.
 #[linkme::distributed_slice(TESTS)]
@@ -12,7 +13,10 @@ static TEST: TestCase = TestCase {
     requires: &[Requirement::Uart],
     apps: &[App::LibtockCExample("tests/rng")],
     build_only_apps: &[],
-    known_broken: &[],
+    known_broken: &[(
+        &EARLGREY_CW310_QEMU,
+        "the app never receives random numbers (not yet investigated)",
+    )],
     steps: &[
         &Expect("Randomness:"),
         &Expect("Randomness:"),

@@ -8,6 +8,7 @@ pub mod helpers;
 // Board definitions in modules:
 pub mod an385_qemu;
 pub mod an386_qemu;
+pub mod earlgrey_cw310_qemu;
 pub mod hifive1_qemu;
 pub mod qemu_rv32_virt;
 pub mod qemu_rv64_virt;

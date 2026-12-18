@@ -74,7 +74,8 @@ install: flash
 # the "prog" region rather than at the start of flash. Covered by the
 # top-level `*.bin` .gitignore rule.
 LOCAL_BOARD     := earlgrey_cw310
-LOCAL_BOARD_BIN := $(LOCAL_BOARD)_apps.bin
+# Image of the apps. Overridden by the CI integration test harness.
+LOCAL_BOARD_BIN ?= $(LOCAL_BOARD)_apps.bin
 TOCKLOADER_ARCH := rv32imc
 
 # Base address of the "prog" (app) flash region; must match layout.ld.
@@ -89,16 +90,19 @@ QEMU_BASE_CMDLINE := \
     -global driver=riscv.lowrisc.ibex.soc,property=resetvec,value=${QEMU_ENTRY_POINT} \
     $(QEMU_CMDLINE_EXTRA)
 
+# Kernel to run. Overridden by the CI integration test harness.
+KERNEL ?= $(TARGET_PATH)/release/$(PLATFORM).elf
+
 # Run the kernel inside a qemu-system-riscv32 "opentitan" machine simulation.
 .PHONY: run
-run: $(TARGET_PATH)/release/$(PLATFORM).elf
+run: $(KERNEL)
 	@echo
 	@echo -e "Running $$($(QEMU_CMD) --version | head -n1) with\n"\
-	  " - kernel $<\n"\
+	  " - kernel $(KERNEL)\n"\
 	  " - apps $(LOCAL_BOARD_BIN)"
 	@echo "To exit type C-a x"
 	@echo
-	$(QEMU_BASE_CMDLINE) -kernel $< \
+	$(QEMU_BASE_CMDLINE) -kernel $(KERNEL) \
 	  -device loader,file=$(LOCAL_BOARD_BIN),addr=$(APP_ADDRESS)
 
 # Register this board's apps image as tockloader's "local board", so

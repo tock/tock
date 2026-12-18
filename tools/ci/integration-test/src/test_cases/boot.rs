@@ -26,6 +26,7 @@ static TEST: TestCase = TestCase {
                 "QEMU MPS2 AN386 (Cortex-M4) initialization complete.",
                 "Entering main loop.",
             ],
+            "earlgrey_cw310_qemu" => &["OpenTitan initialisation complete.", "Entering main loop"],
             "hifive1_qemu" => &["HiFive1 initialization complete.", "Entering main loop."],
             "qemu_rv32_virt" => &[
                 "QEMU RISC-V 32-bit \"virt\" machine, initialization complete.",

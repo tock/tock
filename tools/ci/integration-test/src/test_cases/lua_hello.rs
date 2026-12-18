@@ -4,6 +4,7 @@
 
 use super::steps::Expect;
 use super::{App, Requirement, TESTS, TestCase};
+use crate::boards::earlgrey_cw310_qemu::EARLGREY_CW310_QEMU;
 use crate::boards::hifive1_qemu::HIFIVE1_QEMU;
 use crate::boards::qemu_rv32_virt::QEMU_RV32_VIRT;
 use crate::boards::qemu_rv64_virt::QEMU_RV64_VIRT;
@@ -15,6 +16,10 @@ static TEST: TestCase = TestCase {
     apps: &[App::LibtockCExample("lua-hello")],
     build_only_apps: &[],
     known_broken: &[
+        (
+            &EARLGREY_CW310_QEMU,
+            "the app faults (not yet investigated)",
+        ),
         (
             &HIFIVE1_QEMU,
             "QEMU exits while the app runs (not yet investigated)",
