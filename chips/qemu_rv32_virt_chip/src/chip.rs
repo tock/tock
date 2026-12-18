@@ -278,10 +278,10 @@ pub unsafe extern "C" fn start_trap_rust() {
     }
 }
 
-/// Function that gets called if an interrupt occurs while an app was running.
-///
-/// mcause is passed in, and this function should correctly handle disabling the
-/// interrupt that fired so that it does not trigger again.
+// Function that gets called if an interrupt occurs while an app was running.
+//
+// mcause is passed in, and this function should correctly handle disabling the
+// interrupt that fired so that it does not trigger again.
 #[export_name = "_disable_interrupt_trap_rust_from_app"]
 pub unsafe extern "C" fn disable_interrupt_trap_handler(mcause_val: u32) {
     match mcause::Trap::from(mcause_val as usize) {
@@ -294,15 +294,9 @@ pub unsafe extern "C" fn disable_interrupt_trap_handler(mcause_val: u32) {
     }
 }
 
-/// Array used to track the "trap handler active" state per hart.
-///
-/// The `riscv` crate requires chip crates to allocate an array to
-/// track whether any given hart is currently in a trap handler. The
-/// array must be zero-initialized.
-///
-/// While the QEMU rv32 virt target supports multiple harts, Tock
-/// currently always runs on the first hart, with ID zero. Hence, we
-/// allocate an array of `usizes` with length one for this purpose,
-/// intialized to zero:
-#[export_name = "_trap_handler_active"]
-static mut TRAP_HANDLER_ACTIVE: [usize; 1] = [0; 1];
+// Array used to track the "trap handler active" state per hart.
+//
+// While the QEMU rv32 virt target supports multiple harts, Tock currently
+// always runs on the first hart, with ID zero. Hence, we allocate the
+// `trap_handler_active` array with a length of one.
+rv32i::create_trap_handler_active_global!(1);
