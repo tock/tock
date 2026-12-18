@@ -225,7 +225,45 @@ pub trait Dut: Any {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOARDS, BOARDS_BY_NAME, LazyLock, by_name};
+    use super::{BOARDS, BOARDS_BY_NAME, Board, LazyLock, by_name};
+
+    /// Return the words of the Makefile variable `name`, which may continue
+    /// over several lines.
+    fn makefile_list(makefile: &str, name: &str) -> Vec<String> {
+        let start = format!("{name} :=");
+        let mut lines = makefile.lines().skip_while(|l| !l.starts_with(&start));
+        let mut words = Vec::new();
+        let mut line = lines.next().map(|l| &l[start.len()..]);
+        while let Some(l) = line {
+            let continued = l.trim_end().ends_with('\\');
+            words.extend(
+                l.trim_end()
+                    .trim_end_matches('\\')
+                    .split_whitespace()
+                    .map(String::from),
+            );
+            line = if continued { lines.next() } else { None };
+        }
+        words
+    }
+
+    /// CI tests the boards which the Makefile lists, so a board missing there
+    /// would silently go untested.
+    #[test]
+    fn ci_tests_every_board() {
+        let makefile = include_str!("../../../../../Makefile");
+        let ci_boards = makefile_list(makefile, "QEMU_VIRT_BOARDS");
+        for board in BOARDS {
+            assert!(
+                ci_boards.iter().any(|b| b == board.name),
+                "{board} is not in QEMU_VIRT_BOARDS of the Makefile, so CI does \
+                 not test it"
+            );
+        }
+        for name in &ci_boards {
+            assert!(Board::from_name(name).is_ok(), "{name}");
+        }
+    }
 
     #[test]
     fn board_names_are_unique() {

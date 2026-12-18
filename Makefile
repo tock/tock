@@ -627,10 +627,21 @@ ci-job-flux: ci-setup-flux
 
 
 ### ci-runner-github-qemu jobs:
+# QEMU boards used for CI tests.
+QEMU_VIRT_BOARDS := qemu_rv32_virt qemu_rv64_virt hifive1_qemu an385_qemu an386_qemu \
+	an386_appload_qemu earlgrey_cw310_qemu
+
+# Directory for the integration test results, console logs and built artifacts
+# of the QEMU board tests (a new temporary directory if empty).
+QEMU_VIRT_OUT ?=
+
 define ci_job_qemu_virt
-	$(call banner,CI-Job: QEMU virt (rv64))
-	@cd tools/ci/qemu-virt-ci-runner;\
-		NOWARNINGS=true cargo run -- $(QEMU_VIRT_ARGS)
+	$(call banner,CI-Job: QEMU boards (tock-integration-test-harness))
+	@out="$(QEMU_VIRT_OUT)"; out="$${out:-$$(mktemp -d -t tock-qemu-virt.XXXXXX)}" && \
+	echo "Writing the integration-test results, logs and artifacts to $$out" && \
+	NOWARNINGS=true cargo run --manifest-path tools/ci/integration-test/Cargo.toml -- run \
+		--tock . $(patsubst %,--test alltests@%,$(QEMU_VIRT_BOARDS)) --out-dir "$$out" \
+		$(QEMU_VIRT_ARGS)
 endef
 
 .PHONY: ci-job-qemu-virt
