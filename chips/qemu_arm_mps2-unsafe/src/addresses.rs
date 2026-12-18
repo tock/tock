@@ -16,7 +16,6 @@
 //! definitions **by specification and implementation** have literally
 //! identical peripherals.
 
-use cortexm::mpu::MpuRegisters;
 use kernel::utilities::StaticRef;
 use qemu_arm_mps2::led::FpgaioRegisters;
 use qemu_arm_mps2::spi::SpiRegisters;
@@ -52,5 +51,4 @@ pub const FPGAIO_BASE: StaticRef<FpgaioRegisters> =
 /// The ARMv7-M Memory Protection Unit, in the Private Peripheral Bus.
 ///
 /// This address is fixed by the architecture.
-pub const MPU_BASE: StaticRef<MpuRegisters> =
-    unsafe { StaticRef::new(0xE000_ED90 as *const MpuRegisters) };
+pub const MPU_BASE: usize = 0xE000_ED90;
