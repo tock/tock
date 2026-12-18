@@ -18,6 +18,10 @@ static TEST: TestCase = TestCase {
         // Different boards have different messages they print just before
         // entering the kernel's main loop:
         let messages: &[&str] = match ctx.board().name {
+            "an385_qemu" => &[
+                "QEMU MPS2 AN385 (Cortex-M3) initialization complete.",
+                "Entering main loop.",
+            ],
             "hifive1_qemu" => &["HiFive1 initialization complete.", "Entering main loop."],
             "qemu_rv32_virt" => &[
                 "QEMU RISC-V 32-bit \"virt\" machine, initialization complete.",
