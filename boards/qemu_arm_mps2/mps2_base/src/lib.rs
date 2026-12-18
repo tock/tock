@@ -346,7 +346,7 @@ where
             core::ptr::addr_of_mut!(_sappmem),
             core::ptr::addr_of!(_eappmem) as usize - core::ptr::addr_of!(_sappmem) as usize,
         ),
-        &capsules_system::process_policies::PanicFaultPolicy {},
+        &capsules_system::process_policies::StopWithDebugFaultPolicy {},
         &process_management_capability,
     )
     .unwrap_or_else(|err| {

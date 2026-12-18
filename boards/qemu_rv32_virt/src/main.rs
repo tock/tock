@@ -14,8 +14,8 @@ use kernel::platform::SyscallDriverLookup;
 use kernel::{create_capability, debug};
 
 // How should the kernel respond when a process faults.
-const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
-    capsules_system::process_policies::PanicFaultPolicy {};
+const FAULT_RESPONSE: capsules_system::process_policies::StopWithDebugFaultPolicy =
+    capsules_system::process_policies::StopWithDebugFaultPolicy {};
 
 type ScreenDriver = capsules_extra::screen::screen::Screen<'static>;
 
