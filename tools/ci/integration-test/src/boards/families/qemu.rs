@@ -252,6 +252,13 @@ impl Dut for Qemu {
     fn uart(&mut self) -> Option<&mut dyn Uart> {
         Some(self)
     }
+
+    fn screen_capture(&mut self) -> Result<Vec<u8>> {
+        let dir = self.dir.as_ref().context("QEMU is not running")?;
+        let path = dir.path().join("screen.ppm");
+        self.qmp("screendump", json!({ "filename": path }))?;
+        Ok(fs_err::read(&path)?)
+    }
 }
 
 impl Drop for Qemu {

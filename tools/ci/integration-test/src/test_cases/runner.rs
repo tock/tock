@@ -154,6 +154,13 @@ impl Ctx<'_> {
         }
     }
 
+    /// Return the device the test runs on, for direct access to it.
+    ///
+    /// Time spent in its methods is not charged.
+    pub fn dut(&mut self) -> &mut dyn Dut {
+        self.dut
+    }
+
     /// Return the board the test runs on.
     pub fn board(&self) -> &'static Board {
         self.dut.board()

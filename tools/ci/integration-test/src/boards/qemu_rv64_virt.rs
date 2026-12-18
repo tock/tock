@@ -16,6 +16,7 @@ pub static QEMU_RV64_VIRT: Board = Board {
     libtock_c_targets: &["$(QEMU_RV64_VIRT_TOCK_TARGETS)"],
     meets_requirements: &[
         Requirement::Uart,
+        Requirement::ScreenCapture,
         Requirement::ProcessConsole,
         Requirement::IpcDriver,
     ],

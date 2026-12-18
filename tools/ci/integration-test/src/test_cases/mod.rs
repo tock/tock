@@ -15,6 +15,8 @@ mod hello_loop;
 mod hello_world;
 mod hello_world_process_console;
 mod ipc_rot13;
+mod led_odd;
+mod led_odd_tock_logo;
 mod lua_hello;
 mod malloc_test01;
 mod malloc_test02;
@@ -26,6 +28,7 @@ mod process_console_restart;
 mod process_console_stop_start;
 mod stack_size_test01;
 mod stack_size_test02;
+mod tock_logo;
 mod unexpected_rx;
 
 pub use runner::{Ctx, TestOutcome, run};
@@ -57,6 +60,9 @@ static TESTS_BY_ID: LazyLock<HashMap<&'static str, &'static TestCase>> = LazyLoc
 pub enum Requirement {
     /// The board has a console.
     Uart,
+    /// The board has a screen and supports screen-captures through
+    /// [`Dut::screen_capture`](crate::boards::Dut::screen_capture).
+    ScreenCapture,
     /// The kernel runs a process console on its console UART.
     ProcessConsole,
     /// The kernel has the IPC driver.
@@ -68,6 +74,7 @@ impl Requirement {
     pub fn describe(&self) -> &'static str {
         match self {
             Requirement::Uart => "console",
+            Requirement::ScreenCapture => "ScreenCapture",
             Requirement::ProcessConsole => "ProcessConsole",
             Requirement::IpcDriver => "IpcDriver",
         }
@@ -220,6 +227,7 @@ mod tests {
             names.sort_unstable();
             names
         };
+        assert_eq!(boards("led_odd"), ["qemu_rv64_virt"]);
         assert_eq!(boards("hello_world").len(), BOARDS.len());
         assert_eq!(boards("ipc_rot13"), ["qemu_rv64_virt"]);
         // hifive1_qemu supports only tests with one app:

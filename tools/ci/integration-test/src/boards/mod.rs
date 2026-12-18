@@ -10,7 +10,7 @@ pub mod hifive1_qemu;
 pub mod qemu_rv64_virt;
 
 use crate::test_cases::{Requirement, TestCase};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -194,13 +194,27 @@ pub trait Uart {
 pub trait Dut {
     /// Return the board this device is an instance of.
     fn board(&self) -> &'static Board;
+
     /// Write `kernel` and `apps` to the device and start them.
     fn flash(&mut self, kernel: &Path, apps: &[&Path]) -> Result<()>;
+
     /// Stop the software running on the device. A subsequent [`Dut::flash`]
     /// starts it again.
     fn reset(&mut self) -> Result<()>;
+
     /// Return the device's console, or `None` if the device has no console.
     fn uart(&mut self) -> Option<&mut dyn Uart>;
+
+    /// Capture the device's screen as a PPM image.
+    ///
+    /// The default implementation returns an error, for devices without a
+    /// screen or that do not support screen capture.
+    fn screen_capture(&mut self) -> Result<Vec<u8>> {
+        bail!(
+            "{} has no screen or does not support screen capture",
+            self.board()
+        )
+    }
 }
 
 #[cfg(test)]

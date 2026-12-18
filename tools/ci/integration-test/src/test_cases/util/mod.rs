@@ -5,3 +5,4 @@
 //! Helpers shared by multiple tests.
 
 pub mod process_console;
+pub mod screen;
