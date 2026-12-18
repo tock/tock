@@ -208,20 +208,26 @@ pub unsafe fn main() {
         static _eappmem: u8;
     }
 
-    // SAFETY: `_sapps` and `_eapps` bound the app flash region in the standard
-    // Tock linker script, and it is readable. Nothing else accesses it except
-    // through these cells.
-    let app_flash_cells = unsafe {
-        kernel::utilities::helpers::claim_linker_region!(
-            "_sapps",
-            "_eapps",
-            cortexm4::support::linker_region_bounds
+    // SAFETY: This claims the app flash region and creates the one
+    // `ReadOnlyFlashClaim` that owns it.
+    // - `_sapps` and `_eapps` bound the app flash region in the standard Tock
+    //   linker script, and it is readable.
+    // - Flash always holds initialized data.
+    // - This is the only place in the program that claims this region, and
+    //   nothing else accesses it.
+    //
+    // Note: this requires a global/uniqueness guarantee.
+    // See <https://github.com/tock/tock/issues/5250>.
+    let app_flash = unsafe {
+        kernel::process_flash::ReadOnlyFlashClaim::new(
+            kernel::utilities::helpers::claim_linker_region!(
+                "_sapps",
+                "_eapps",
+                cortexm4::support::linker_region_bounds
+            )
+            .expect("App flash region is invalid"),
         )
-    }
-    .unwrap();
-    // SAFETY: Flash always holds initialized data, and this is the only claim
-    // created from these cells. Nothing else accesses them.
-    let app_flash = unsafe { kernel::process_flash::ReadOnlyFlashClaim::new(app_flash_cells) };
+    };
     let app_memory = core::slice::from_raw_parts_mut(
         core::ptr::addr_of_mut!(_sappmem),
         core::ptr::addr_of!(_eappmem) as usize - core::ptr::addr_of!(_sappmem) as usize,

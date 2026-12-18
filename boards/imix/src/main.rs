@@ -792,26 +792,31 @@ unsafe fn start() -> (
         static _eappmem: u8;
     }
 
-    // SAFETY: `_sapps` and `_eapps` bound the app flash region in the standard
-    // Tock linker script, and it is readable. Nothing else accesses it except
-    // through these cells, apart from userspace nonvolatile storage, as
-    // described below.
-    let app_flash_cells = unsafe {
-        kernel::utilities::helpers::claim_linker_region!(
-            "_sapps",
-            "_eapps",
-            cortexm4::support::linker_region_bounds
-        )
-    }
-    .unwrap();
-    // SAFETY: Flash always holds initialized data, and this is the only claim
-    // created from these cells. Nothing else accesses them, apart from
-    // `nonvolatile_storage` above. Its userspace region, `0x60000..0x80000`,
-    // is the second half of app flash, so an app can write flash that holds
-    // other apps while the kernel borrows it.
+    // SAFETY: This claims the app flash region and creates the one
+    // `ReadOnlyFlashClaim` that owns it.
+    // - `_sapps` and `_eapps` bound the app flash region in the standard Tock
+    //   linker script, and it is readable.
+    // - Flash always holds initialized data.
+    // - This is the only place in the program that claims this region. Nothing
+    //   else accesses it, apart from `nonvolatile_storage` above. Its userspace
+    //   region, `0x60000..0x80000`, is the second half of app flash, so an app
+    //   can write flash that holds other apps while the kernel borrows it.
+    //
+    // Note: this requires a global/uniqueness guarantee.
+    // See <https://github.com/tock/tock/issues/5250>.
+    //
     // TODO: Change the flash layout so that app flash and the nonvolatile
     // storage region do not overlap.
-    let app_flash = unsafe { kernel::process_flash::ReadOnlyFlashClaim::new(app_flash_cells) };
+    let app_flash = unsafe {
+        kernel::process_flash::ReadOnlyFlashClaim::new(
+            kernel::utilities::helpers::claim_linker_region!(
+                "_sapps",
+                "_eapps",
+                cortexm4::support::linker_region_bounds
+            )
+            .expect("App flash region is invalid"),
+        )
+    };
     let app_memory = core::slice::from_raw_parts_mut(
         core::ptr::addr_of_mut!(_sappmem),
         core::ptr::addr_of!(_eappmem) as usize - core::ptr::addr_of!(_sappmem) as usize,
