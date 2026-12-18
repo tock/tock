@@ -380,7 +380,7 @@ unsafe fn start() -> (
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let main_loop_capability = create_capability!(capabilities::MainLoopCapability);
 
     let (board_kernel, platform, chip) = start();
@@ -389,5 +389,5 @@ pub unsafe fn main() {
         chip,
         None::<&kernel::ipc::IPC<{ NUM_PROCS as u8 }>>,
         &main_loop_capability,
-    );
+    )
 }

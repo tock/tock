@@ -131,7 +131,7 @@ impl KernelResources<qemu_rv64_virt_lib::ChipHw> for Platform {
 /// Note: this requires a global/uniqueness guarantee.
 /// See <https://github.com/tock/tock/issues/5250>.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let main_loop_capability = create_capability!(capabilities::MainLoopCapability);
 
     let (board_kernel, base_platform, chip) = qemu_rv64_virt_lib::start();
@@ -299,5 +299,5 @@ pub unsafe fn main() {
         chip,
         Some(&platform.base.ipc),
         &main_loop_capability,
-    );
+    )
 }

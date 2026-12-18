@@ -34,13 +34,13 @@ pub mod mpu {
 pub use cortexm::support;
 
 pub use cortexm::CortexMVariant;
-pub use cortexm::initialize_ram_jump_to_main;
 pub use cortexm::interrupt_mask;
 pub use cortexm::nvic;
 pub use cortexm::scb;
 pub use cortexm::semihosting;
 pub use cortexm::systick;
 pub use cortexm::thread_id;
+pub use cortexm::tock_entry;
 pub use cortexm::unhandled_interrupt;
 use cortexm0::CortexM0;
 

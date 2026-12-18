@@ -24,21 +24,19 @@ pub mod spi;
 pub mod tim;
 pub mod usart;
 
-use cortexm33::{CortexM33, CortexMVariant, initialize_ram_jump_to_main, unhandled_interrupt};
-
-extern "C" {
-    // _estack is the initial stack pointer (defined in the linker script).
-    fn _estack();
-}
+use cortexm33::{CortexM33, CortexMVariant, unhandled_interrupt};
 
 #[cfg_attr(
     all(target_arch = "arm", target_os = "none"),
     link_section = ".vectors"
 )]
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), used)]
-pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
-    _estack,                       // 0x00: Initial stack pointer
-    initialize_ram_jump_to_main,   // 0x04: Reset
+/// Cortex-M vector table entries from NMI onwards.
+///
+/// The first two entries (initial stack pointer and reset handler) come from
+/// the board's `tock_entry!()`, which places them immediately before this
+/// table.
+pub static BASE_VECTORS: [unsafe extern "C" fn(); 14] = [
     unhandled_interrupt,           // 0x08: NMI
     CortexM33::HARD_FAULT_HANDLER, // 0x0C: HardFault
     unhandled_interrupt,           // 0x10: MemManage

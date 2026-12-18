@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2022.
 
-use cortexm4f::{CortexM4F, CortexMVariant, initialize_ram_jump_to_main, scb, unhandled_interrupt};
+use cortexm4f::{CortexM4F, CortexMVariant, unhandled_interrupt};
 
 /*
  * Adapted from crt1.c which was relicensed by the original author from
@@ -13,24 +13,18 @@ use cortexm4f::{CortexM4F, CortexMVariant, initialize_ram_jump_to_main, scb, unh
  * Copyright 2016, Michael Andersen <m.andersen@eecs.berkeley.edu>
  */
 
-extern "C" {
-    // _estack is not really a function, but it makes the types work
-    // You should never actually invoke it!!
-    fn _estack();
-}
-
 #[cfg_attr(
     all(target_arch = "arm", target_os = "none"),
     link_section = ".vectors"
 )]
 // used Ensures that the symbol is kept until the final binary
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), used)]
-/// ARM Cortex M Vector Table
-pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
-    // Stack Pointer
-    _estack,
-    // Reset Handler
-    initialize_ram_jump_to_main,
+/// ARM Cortex M Vector Table, starting at NMI.
+///
+/// The first two entries (initial stack pointer and reset handler) come from
+/// the board's `cortexm::tock_entry!()`, which places them immediately before
+/// this table.
+pub static BASE_VECTORS: [unsafe extern "C" fn(); 14] = [
     // NMI
     unhandled_interrupt,
     // Hard Fault
@@ -151,23 +145,4 @@ pub(crate) unsafe fn fix_errata() {
         0x40000ee4i32 as *mut u32,
         core::ptr::read_volatile(0x10000258i32 as *mut u32) & 0x4fu32,
     );
-}
-
-/// Explicitly tell the core where Tock's vector table is located.
-///
-/// If Tock is the
-/// only thing on the chip then this is effectively a no-op. If, however, there is
-/// a bootloader present then we want to ensure that the vector table is set
-/// correctly for Tock. The bootloader _may_ set this for us, but it may not
-/// so that any errors early in the Tock boot process trap back to the bootloader.
-/// To be safe we unconditionally set the vector table.
-pub(crate) fn initialize_vector_table() {
-    // # Safety
-    //
-    // The vector table must setup function pointers for the thumb core
-    // correctly. Because `BASE_VECTORS` is the correct data type this is
-    // safe.
-    unsafe {
-        scb::set_vector_table_offset(BASE_VECTORS.as_ptr().cast::<()>());
-    }
 }

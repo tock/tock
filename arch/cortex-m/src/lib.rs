@@ -11,6 +11,7 @@ use core::fmt::Write;
 pub mod dcb;
 pub mod dma_fence;
 pub mod dwt;
+pub mod entry;
 pub mod mpu;
 pub mod nvic;
 pub mod scb;
@@ -141,31 +142,32 @@ pub unsafe extern "C" fn unhandled_interrupt() {
     panic!("Unhandled Interrupt. ISR {} is active.", interrupt_number);
 }
 
-/// Assembly function to initialize the .bss and .data sections in RAM.
+/// Assembly function to initialize the .bss and .data sections in RAM, and
+/// then return to the caller.
 ///
 /// We need to (unfortunately) do these operations in assembly because it is
 /// not valid to run Rust code without RAM initialized.
 ///
 /// See <https://github.com/tock/tock/issues/2222> for more information.
 ///
+/// This is called from the reset handler that [`tock_entry!`] generates.
+///
 /// # Safety
+///
+/// Must only be called from the reset handler, before any Rust code runs:
+/// it overwrites all of `.bss` and `.data`.
 ///
 /// ## `naked`
 ///
-/// - INPUTS: This does not use the existing value of any registers.
+/// - INPUTS: This does not use the existing value of any registers, except
+///   `lr` as the return address.
 /// - OUTPUTS: This does not write any callee-saved registers, and only uses
-///   caller-saved registers.
-/// - This does not fall-through, it branches at the end.
-///
-/// ## `no_mangle`
-///
-/// We use `initialize_ram_jump_to_main` as a symbol in the linker file. This is
-/// the only user of the name `initialize_ram_jump_to_main` and no other symbol
-/// may use the same name.
+///   caller-saved registers (`r0`-`r3`).
+/// - This returns to the caller with `bx lr`.
+/// - This does not use the stack.
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 #[unsafe(naked)]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn initialize_ram_jump_to_main() {
+pub unsafe extern "C" fn initialize_ram() {
     use core::arch::naked_asm;
     naked_asm!(
         "
@@ -206,9 +208,7 @@ pub unsafe extern "C" fn initialize_ram_jump_to_main() {
 
 201: // data_init_done
 
-    // Now that memory has been initialized, we can jump to main() where the
-    // board initialization takes place and Rust code starts.
-    bl main
+    bx lr
         "
     );
 }
@@ -400,6 +400,6 @@ pub unsafe extern "C" fn unhandled_interrupt() {
 }
 
 #[cfg(not(all(target_arch = "arm", target_os = "none")))]
-pub unsafe extern "C" fn initialize_ram_jump_to_main() {
+pub unsafe extern "C" fn initialize_ram() {
     unimplemented!()
 }

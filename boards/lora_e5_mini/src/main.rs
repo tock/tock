@@ -201,21 +201,16 @@ unsafe fn create_peripherals() -> &'static mut Stm32wle5jcDefaultPeripherals<'st
     peripherals
 }
 
-/// Main function
-///
-/// This is called after RAM initialization is complete.
+// Generate the reset handler and the first two vector table entries. The reset
+// handler initializes RAM and then calls `main`.
+cortexm4::tock_entry!(main);
+
+/// Main function called after RAM initialized.
 ///
 /// # Safety
 ///
-/// ## `no_mangle`
-///
-/// We use `main` as a symbol in the arch crate's initialization routine to jump
-/// here. We guarantee no other symbol has the same name.
-///
-/// Note: this requires a global/uniqueness guarantee.
-/// See <https://github.com/tock/tock/issues/5250>.
-#[unsafe(no_mangle)]
-pub unsafe fn main() {
+/// Only called once, by the reset handler that `tock_entry!()` generates.
+unsafe extern "C" fn main() -> ! {
     // Initialize deferred calls very early.
     kernel::deferred_call::initialize_deferred_call_state::<
         <ChipHw as kernel::platform::chip::Chip>::ThreadIdProvider,
@@ -507,5 +502,5 @@ pub unsafe fn main() {
         chip,
         None::<&kernel::ipc::IPC<2>>,
         &main_loop_capability,
-    );
+    )
 }

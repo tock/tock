@@ -114,9 +114,6 @@ impl<I: InterruptService + 'static> Chip for Imxrt10xx<I> {
         cortexm7::nvic::disable_all();
         cortexm7::nvic::clear_all_pending();
 
-        // Set the vector table offset.
-        crate::initialize_vector_table();
-
         cortexm7::nvic::enable_all();
     }
 

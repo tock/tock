@@ -7,7 +7,7 @@
 // and requires a deeper recursion limit than the default to fully expand.
 #![recursion_limit = "512"]
 
-use cortexm33::{CortexM33, CortexMVariant, initialize_ram_jump_to_main, unhandled_interrupt};
+use cortexm33::{CortexM33, CortexMVariant, unhandled_interrupt};
 
 pub mod chip;
 pub mod clocks;
@@ -24,10 +24,6 @@ pub mod pmc;
 pub mod rng;
 pub mod uart;
 
-extern "C" {
-    fn _estack();
-}
-
 #[repr(usize)]
 #[allow(dead_code)]
 enum ImageType {
@@ -39,10 +35,14 @@ enum ImageType {
     SignedPlainImageWithKeyStoreIncluded = 0x8001,
 }
 
+/// Cortex-M vector table entries from NMI onwards, with the LPC55 image header
+/// in the reserved slots.
+///
+/// The first two entries (initial stack pointer and reset handler) come from
+/// the board's `tock_entry!()`, which places them immediately before this
+/// table. This struct therefore starts at vector table offset 0x08.
 #[repr(C)]
 pub struct Lpc55ImageHeader {
-    initial_sp: unsafe extern "C" fn(),
-    initial_pc: unsafe extern "C" fn(),
     exception_handlers_2_7: [unsafe extern "C" fn(); 6],
     image_length: usize,
     image_type: ImageType,
@@ -63,8 +63,6 @@ pub struct Lpc55ImageHeader {
 // otherwise the ROM may, e.g., apply TrustZone preset data that does not exist
 // and never start the kernel.
 pub static LPC55_IMAGE_HEADER: Lpc55ImageHeader = Lpc55ImageHeader {
-    initial_sp: _estack,
-    initial_pc: initialize_ram_jump_to_main,
     exception_handlers_2_7: [
         unhandled_interrupt,
         CortexM33::HARD_FAULT_HANDLER,
