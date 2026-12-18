@@ -17,6 +17,7 @@ pub static QEMU_RV64_VIRT: Board = Board {
     meets_requirements: &[
         Requirement::Uart,
         Requirement::ScreenCapture,
+        Requirement::VirtioKeyboard,
         Requirement::ProcessConsole,
         Requirement::IpcDriver,
     ],

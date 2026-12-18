@@ -8,6 +8,7 @@ mod util;
 
 // Test definitions in modules:
 mod boot;
+mod button_print;
 mod c_hello_and_printf_long;
 mod console;
 mod exit;
@@ -63,6 +64,11 @@ pub enum Requirement {
     /// The board has a screen and supports screen-captures through
     /// [`Dut::screen_capture`](crate::boards::Dut::screen_capture).
     ScreenCapture,
+    /// The board has a VirtIO keyboard.
+    ///
+    /// The test can send key events through
+    /// [`Qemu::send_key_event`](crate::boards::families::qemu::Qemu::send_key_event).
+    VirtioKeyboard,
     /// The kernel runs a process console on its console UART.
     ProcessConsole,
     /// The kernel has the IPC driver.
@@ -75,6 +81,7 @@ impl Requirement {
         match self {
             Requirement::Uart => "console",
             Requirement::ScreenCapture => "ScreenCapture",
+            Requirement::VirtioKeyboard => "VirtioKeyboard",
             Requirement::ProcessConsole => "ProcessConsole",
             Requirement::IpcDriver => "IpcDriver",
         }
@@ -228,6 +235,7 @@ mod tests {
             names
         };
         assert_eq!(boards("led_odd"), ["qemu_rv64_virt"]);
+        assert_eq!(boards("button_print"), ["qemu_rv64_virt"]);
         assert_eq!(boards("hello_world").len(), BOARDS.len());
         assert_eq!(boards("ipc_rot13"), ["qemu_rv64_virt"]);
         // hifive1_qemu supports only tests with one app:

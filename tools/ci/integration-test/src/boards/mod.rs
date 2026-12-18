@@ -11,6 +11,7 @@ pub mod qemu_rv64_virt;
 
 use crate::test_cases::{Requirement, TestCase};
 use anyhow::{Result, anyhow, bail};
+use std::any::Any;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -191,7 +192,7 @@ pub trait Uart {
 ///
 /// It holds the state of this device, such as connections to an emulator or to
 /// the device's console.
-pub trait Dut {
+pub trait Dut: Any {
     /// Return the board this device is an instance of.
     fn board(&self) -> &'static Board;
 

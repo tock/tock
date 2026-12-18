@@ -19,6 +19,7 @@ use crate::boards::helpers::tockloader;
 use crate::boards::{Board, Dut, Timing, Uart};
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
+use log::info;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use serde_json::{Value, json};
@@ -162,6 +163,19 @@ impl Qemu {
                 return Ok(());
             }
         }
+    }
+
+    /// Press (`down`) or release the key `qcode` on the board's VirtIO keyboard
+    /// (if present).
+    ///
+    /// `qcode` corresponds to QEMU's `QKeyCode` (e.g., `up`, `ret` or `a`).
+    pub fn send_key_event(&mut self, qcode: &str, down: bool) -> Result<()> {
+        info!("  key {qcode} {}", if down { "down" } else { "up" });
+        let event = json!({ "down": down, "key": { "type": "qcode", "data": qcode } });
+        self.qmp(
+            "input-send-event",
+            json!({ "events": [{ "type": "key", "data": event }] }),
+        )
     }
 }
 

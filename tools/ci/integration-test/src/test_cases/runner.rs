@@ -9,6 +9,7 @@ use crate::boards::{Board, Dut, Timing, Uart};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use log::info;
 use serde::Serialize;
+use std::any::{Any, type_name};
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -70,7 +71,7 @@ impl TestOutcome {
 /// [`TestCase::build_only_apps`], in their order there. Flashing failures are
 /// reported as infrastructure failures.
 pub fn run(
-    dut: &mut dyn Dut,
+    dut: &mut (dyn Dut + 'static),
     case: &TestCase,
     kernel: &Path,
     apps: &[&Path],
@@ -117,7 +118,7 @@ pub fn run(
 
 /// State of a running test, which is passed to [`Step::run`](super::steps::Step::run).
 pub struct Ctx<'a> {
-    dut: &'a mut dyn Dut,
+    dut: &'a mut (dyn Dut + 'static),
     requires: &'static [Requirement],
     /// TABs of the apps of the test, installed or not.
     tabs: Vec<(App, PathBuf)>,
@@ -159,6 +160,18 @@ impl Ctx<'_> {
     /// Time spent in its methods is not charged.
     pub fn dut(&mut self) -> &mut dyn Dut {
         self.dut
+    }
+
+    /// Return the backend of the board as its concrete type `T`.
+    ///
+    /// This allows tests to specialize over the particular board backend (e.g.,
+    /// a test can send keypresses via a QEMU VirtIO keyboard, which is a
+    /// QEMU-specific interface).
+    pub fn backend<T: Dut>(&mut self) -> Result<&mut T> {
+        let board = self.board();
+        let dut: &mut dyn Any = self.dut;
+        dut.downcast_mut()
+            .with_context(|| format!("the backend of {board} is not {}", type_name::<T>()))
     }
 
     /// Return the board the test runs on.
