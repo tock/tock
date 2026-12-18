@@ -82,6 +82,7 @@ dependencies = [
 name = "capsules-system"
 version = "0.2.4-dev"
 dependencies = [
+ "capsules-core",
  "kernel",
  "tock-tbf",
 ]

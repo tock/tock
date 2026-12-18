@@ -10,6 +10,7 @@ edition = "2024"
 
 [dependencies]
 kernel = { path = "../../kernel" }
+capsules-core = { path = "../core" }
 tock-tbf = { path = "../../libraries/tock-tbf" }
 
 [lints]
