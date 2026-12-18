@@ -317,11 +317,10 @@ fn discover_process_binary(
     // enough flash remaining to parse the remainder of the header.
     //
     // If this fails, not enough remaining flash to check for an app.
-    let header =
-        flash.with_bytes(|bytes| bytes.get(0..8).and_then(|s| <[u8; 8]>::try_from(s).ok()));
-    let header = match header {
-        Some(header) => header,
-        None => return Err((flash, ProcessBinaryError::NotEnoughFlash)),
+    let Some(header) =
+        flash.with_bytes(|bytes| bytes.get(0..8).and_then(|s| <[u8; 8]>::try_from(s).ok()))
+    else {
+        return Err((flash, ProcessBinaryError::NotEnoughFlash));
     };
 
     let (version, header_length, app_length) =
@@ -345,10 +344,9 @@ fn discover_process_binary(
     // either parse this as an actual app, or skip over this region. The rest
     // is where we look for a new process, since Tock processes are allocated
     // back-to-back in flash.
-    let (app_flash, remaining_flash) = match flash.split_at(app_length as usize) {
-        Ok(regions) => regions,
-        Err(flash) => return Err((flash, ProcessBinaryError::NotEnoughFlash)),
-    };
+    let (app_flash, remaining_flash) = flash
+        .split_at(app_length as usize)
+        .map_err(|flash| (flash, ProcessBinaryError::NotEnoughFlash))?;
 
     match ProcessBinary::create(app_flash, header_length as usize, version, true) {
         Ok(pb) => Ok((remaining_flash, pb)),
