@@ -20,6 +20,7 @@ pub static QEMU_RV64_VIRT: Board = Board {
         Requirement::VirtioKeyboard,
         Requirement::ProcessConsole,
         Requirement::IpcDriver,
+        Requirement::SyscallReturnTestDriver,
     ],
     check_test_unsupported: |_| Ok(()),
     timing: TIMING,

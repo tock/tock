@@ -29,6 +29,7 @@ mod process_console_restart;
 mod process_console_stop_start;
 mod stack_size_test01;
 mod stack_size_test02;
+mod syscall_return;
 mod tock_logo;
 mod unexpected_rx;
 
@@ -73,6 +74,9 @@ pub enum Requirement {
     ProcessConsole,
     /// The kernel has the IPC driver.
     IpcDriver,
+    /// The kernel has the syscall-return test driver of the `test-ci`
+    /// configurations.
+    SyscallReturnTestDriver,
 }
 
 impl Requirement {
@@ -84,6 +88,7 @@ impl Requirement {
             Requirement::VirtioKeyboard => "VirtioKeyboard",
             Requirement::ProcessConsole => "ProcessConsole",
             Requirement::IpcDriver => "IpcDriver",
+            Requirement::SyscallReturnTestDriver => "SyscallReturnTestDriver",
         }
     }
 }
