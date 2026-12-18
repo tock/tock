@@ -45,7 +45,10 @@
 //!   that cannot be borrowed.
 //! - The mode provides authority: whether the owner may cause the flash to be
 //!   rewritten at all. For example, a credential checker given a read-only
-//!   token can borrow the flash but cannot cause it to be rewritten.
+//!   token can borrow the flash but cannot cause it to be rewritten. Any owner
+//!   may give up this authority, with [`FlashToken::into_read_only`], but only
+//!   the kernel can grant it, by converting a read-only token into a
+//!   programmable one.
 
 use core::cell::UnsafeCell;
 use core::marker::PhantomData;
@@ -201,9 +204,12 @@ impl FlashToken<ReadOnly> {
 
     /// Convert the token into one that may be moved to a writer.
     ///
-    /// TODO(strict-prov): [into-programmable] This is `pub(crate)` because the
-    /// kernel is its only caller. Outside the kernel, it will need a
-    /// capability.
+    /// This grants the authority to have the range rewritten, so only the
+    /// kernel may call it: outside the kernel, a read-only token stays
+    /// read-only.
+    ///
+    /// TODO(strict-prov): [into-programmable] To be callable outside the
+    /// kernel, this will need a capability.
     pub(crate) fn into_programmable(self) -> ProgrammableFlashToken {
         FlashToken {
             root: self.root,
