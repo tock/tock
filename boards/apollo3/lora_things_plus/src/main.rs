@@ -835,10 +835,6 @@ unsafe fn setup() -> (
 
     // These symbols are defined in the linker script.
     extern "C" {
-        /// Beginning of the ROM region containing app images.
-        static _sapps: u8;
-        /// End of the ROM region containing app images.
-        static _eapps: u8;
         /// Beginning of the RAM region for app memory.
         static mut _sappmem: u8;
         /// End of the RAM region for app memory.
@@ -973,10 +969,27 @@ unsafe fn setup() -> (
             ),
         );
 
-    let app_flash = core::slice::from_raw_parts(
-        core::ptr::addr_of!(_sapps),
-        core::ptr::addr_of!(_eapps) as usize - core::ptr::addr_of!(_sapps) as usize,
-    );
+    // SAFETY: This claims the app flash region and creates the one
+    // `ReadOnlyFlashClaim` that owns it.
+    // - `_sapps` and `_eapps` bound the app flash region in the standard Tock
+    //   linker script, and it is readable.
+    // - Flash always holds initialized data.
+    // - This is the only place in the program that claims this region, and
+    //   nothing else accesses it. The key-value store uses the separate
+    //   `kv_data` region.
+    //
+    // Note: this requires a global/uniqueness guarantee.
+    // See <https://github.com/tock/tock/issues/5250>.
+    let app_flash = unsafe {
+        kernel::process_flash::ReadOnlyFlashClaim::new(
+            kernel::utilities::helpers::claim_linker_region!(
+                "_sapps",
+                "_eapps",
+                cortexm4::support::linker_region_bounds
+            )
+            .expect("App flash region is invalid"),
+        )
+    };
     let app_memory = core::slice::from_raw_parts_mut(
         core::ptr::addr_of_mut!(_sappmem),
         core::ptr::addr_of!(_eappmem) as usize - core::ptr::addr_of!(_sappmem) as usize,
