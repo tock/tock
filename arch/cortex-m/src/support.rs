@@ -183,3 +183,79 @@ pub fn is_interrupt_context() -> bool {
 pub fn is_interrupt_context() -> bool {
     unimplemented!()
 }
+
+#[cfg(all(target_arch = "arm", target_os = "none"))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __linker_region_bounds {
+    ($start_sym:literal, $end_sym:literal $(,)?) => {{
+        // `literal` also matches non-string literals; reject at compile time.
+        const _START_SYM: &str = $start_sym;
+        const _END_SYM: &str = $end_sym;
+
+        let start: *mut ::core::primitive::u8;
+        let end: ::core::primitive::usize;
+
+        // This assembly loads the addresses of `$start_sym` and `$end_sym`
+        // from a local literal pool, as ARMv6-M lacks `movw`/`movt`. It cannot
+        // fault unless code is execute-only; an unresolvable symbol is a
+        // link-time error.
+        //
+        // The kernel's `claim_linker_region` macros model this block as
+        // returning a pointer to a linker-created allocation, and document
+        // the requirements on it. `asm!` is deliberately not wrapped in
+        // `unsafe`, so that invoking this macro requires an `unsafe` context.
+        //
+        // Options:
+        // - `pure`: the outputs are link-time constants, and in the kernel's
+        //   model every invocation returns a pointer to the same allocation,
+        //   so the compiler may merge or remove invocations.
+        // - `nomem`: only reads memory defined by this assembly (its literal
+        //   pool).
+        // - `nostack`: uses no stack.
+        // - `preserves_flags`: `ldr` and `b` modify no condition,
+        //   saturation, or floating-point status flags.
+        // - not `readonly`: superseded by `nomem`.
+        // - not `noreturn`: control returns to the caller.
+        // - not `raw`: the template uses `{start}` and `{end}` operands.
+        // - not `may_unwind`: cannot unwind.
+        ::core::arch::asm!(
+            ::core::concat!("ldr {start}, =", $start_sym),
+            ::core::concat!("ldr {end}, =", $end_sym),
+            // Emit the literal pool here, as the default pool at the end of
+            // the enclosing function may be out of `ldr` range.
+            "b 1f",
+            ".ltorg",
+            "1:",
+            start = out(reg) start,
+            end = out(reg) end,
+            options(pure, nomem, nostack, preserves_flags),
+        );
+
+        (start, end)
+    }};
+}
+
+// Linker-script symbols only exist on bare-metal targets. Elsewhere, return a
+// null region, which the kernel's `claim_linker_region` macros reject as
+// `None`.
+#[cfg(not(all(target_arch = "arm", target_os = "none")))]
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __linker_region_bounds {
+    ($start_sym:literal, $end_sym:literal $(,)?) => {{
+        // `literal` also matches non-string literals; reject at compile time.
+        const _START_SYM: &str = $start_sym;
+        const _END_SYM: &str = $end_sym;
+
+        (::core::ptr::null_mut::<::core::primitive::u8>(), 0_usize)
+    }};
+}
+
+/// Bounds macro for the `claim_linker_region!` and `claim_linker_region_mut!`
+/// macros in `kernel::utilities::helpers`.
+///
+/// Pass this macro's path to those macros instead of invoking it directly.
+/// They document its behavior and safety requirements.
+#[doc(inline)]
+pub use crate::__linker_region_bounds as linker_region_bounds;

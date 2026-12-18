@@ -401,6 +401,208 @@ macro_rules! init_uninit_struct {
     };
 }
 
+/// Check linker region bounds and return the region's length.
+fn linker_region_len(start: *mut u8, end: usize) -> Option<usize> {
+    // References to slices must be non-null, even when empty.
+    if start.is_null() {
+        return None;
+    }
+
+    let len = end.checked_sub(start.addr())?;
+    if len > isize::MAX as usize {
+        return None;
+    }
+
+    Some(len)
+}
+
+/// Implementation of [`claim_linker_region_mut!`]; do not call directly.
+///
+/// # Safety
+///
+/// `(start, end)` must come from an architecture bounds macro invoked by
+/// [`claim_linker_region_mut!`], with that macro's requirements upheld.
+#[doc(hidden)]
+pub unsafe fn __slice_from_linker_region_mut(
+    (start, end): (*mut u8, usize),
+) -> Option<&'static mut [core::mem::MaybeUninit<u8>]> {
+    let len = linker_region_len(start, end)?;
+    // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
+    // is at most `isize::MAX`, and `MaybeUninit<u8>` has alignment 1 and no
+    // validity requirements. In the model of `claim_linker_region!`, `start`
+    // carries provenance for an allocation of exactly `[start, end)` created
+    // by the linker, which the caller ensures is readable, writable, and
+    // accessed by nothing else for the rest of the program.
+    Some(unsafe { core::slice::from_raw_parts_mut(start.cast(), len) })
+}
+
+/// Implementation of [`claim_linker_region!`]; do not call directly.
+///
+/// # Safety
+///
+/// `(start, end)` must come from an architecture bounds macro invoked by
+/// [`claim_linker_region!`], with that macro's requirements upheld.
+#[doc(hidden)]
+pub unsafe fn __slice_from_linker_region(
+    (start, end): (*mut u8, usize),
+) -> Option<&'static [core::cell::UnsafeCell<core::mem::MaybeUninit<u8>>]> {
+    let len = linker_region_len(start, end)?;
+    // SAFETY: `linker_region_len` checked that `start` is non-null and `len`
+    // is at most `isize::MAX`, and `UnsafeCell<MaybeUninit<u8>>` has
+    // alignment 1 and no validity requirements. In the model of
+    // `claim_linker_region!`, `start` carries provenance for an allocation of
+    // exactly `[start, end)` created by the linker, which the caller ensures
+    // is readable for the rest of the program, and accessed by nothing else
+    // except through pointers derived from these cells. `from_raw_parts`
+    // permits mutation inside an `UnsafeCell`.
+    Some(unsafe { core::slice::from_raw_parts(start.cast_const().cast(), len) })
+}
+
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __claim_linker_region {
+    ($start_sym:literal, $end_sym:literal, $($bounds:ident)::+ $(,)?) => {{
+        // `literal` also matches non-string literals; reject at compile time.
+        const _START_SYM: &str = $start_sym;
+        const _END_SYM: &str = $end_sym;
+
+        $crate::utilities::helpers::__slice_from_linker_region(
+            $($bounds)::+!($start_sym, $end_sym),
+        )
+    }};
+}
+
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __claim_linker_region_mut {
+    ($start_sym:literal, $end_sym:literal, $($bounds:ident)::+ $(,)?) => {{
+        // `literal` also matches non-string literals; reject at compile time.
+        const _START_SYM: &str = $start_sym;
+        const _END_SYM: &str = $end_sym;
+
+        $crate::utilities::helpers::__slice_from_linker_region_mut(
+            $($bounds)::+!($start_sym, $end_sym),
+        )
+    }};
+}
+
+/// Claim the memory region between two linker symbols as a slice of cells.
+///
+/// Returns `Some(&'static [UnsafeCell<MaybeUninit<u8>>])` over
+/// `[$start_sym, $end_sym)`, or `None` if the start address is null,
+/// `$end_sym` precedes `$start_sym`, or the region is longer than
+/// `isize::MAX` bytes. On targets without linker-script symbols (e.g. host
+/// builds), returns `None`.
+///
+/// The third argument is the path of the architecture's bounds macro, such
+/// as `rv32i::support::linker_region_bounds`.
+///
+/// Use this macro for memory that may be written from outside Rust, such as
+/// flash written by a flash controller. Use [`claim_linker_region_mut!`] for
+/// memory that is accessed only through Rust references, such as RAM.
+///
+/// # Model
+///
+/// For the Rust abstract machine, we model `[$start_sym, $end_sym)` as an
+/// allocation that exists for the whole program, like a `static` defined
+/// outside Rust. We model the bounds macro's `asm!` block as opaque code
+/// which returns a pointer to that allocation, as a foreign function
+/// returning a pointer to a foreign `static` would. This macro then borrows
+/// the allocation through that pointer, as cells, for the rest of the
+/// program, like a foreign `static` with interior mutability. We model
+/// accesses from outside Rust, such as by a flash controller, as opaque code
+/// given a pointer derived from those cells. The allocation is mutable even
+/// if the CPU cannot store to it: a flash controller, for example, can still
+/// change its contents.
+///
+/// Bytes written before the program started, such as data placed by the
+/// linker or applications written to flash, are initialized; other bytes are
+/// uninitialized. This macro makes no claim about which bytes are which, so
+/// it returns `MaybeUninit<u8>`. Callers can use context, such as the linker
+/// script or a TBF header's length, to `assume_init` the parts of the slice
+/// they know to be initialized.
+///
+/// # Usage
+///
+/// ```ignore
+/// // SAFETY: <explain how the requirements of `claim_linker_region!` are
+/// // upheld>
+/// let app_flash: &'static [UnsafeCell<MaybeUninit<u8>>] = unsafe {
+///     kernel::utilities::helpers::claim_linker_region!(
+///         "_sapps",
+///         "_eapps",
+///         rv32i::support::linker_region_bounds,
+///     )
+/// }
+/// .expect("App flash region is invalid");
+/// ```
+///
+/// # Safety
+///
+/// This macro must be invoked in an `unsafe` context. Callers must ensure that,
+/// for the rest of the program:
+///
+/// - nothing else accesses the region `[$start_sym, $end_sym)`, including
+///   other Rust allocations, other claimed regions, hardware, and other
+///   software, except through pointers derived from the returned cells, and
+/// - the region is readable.
+///
+/// # Bounds macros
+///
+/// Each architecture provides a bounds macro, which this macro and
+/// [`claim_linker_region_mut!`] invoke as `bounds!($start_sym, $end_sym)`.
+/// Its expansion must evaluate to `(start, end)`, where `start: *mut u8` is
+/// the address of `$start_sym` and `end: usize` is the address of `$end_sym`,
+/// and it must:
+///
+/// - on targets with linker-script symbols, load both addresses in one `asm!`
+///   block that accesses no memory outside itself, with `start` as a
+///   pointer-typed output that never passes through an integer;
+/// - not wrap that block in `unsafe`, so that invoking the bounds macro
+///   requires an `unsafe` context; and
+/// - on other targets, evaluate to `(null_mut(), 0)`.
+///
+/// Such a block may be `pure` and `nomem`: in the model above, every
+/// invocation returns a pointer to the same allocation, and the block
+/// accesses no memory outside itself.
+#[doc(inline)]
+pub use crate::__claim_linker_region as claim_linker_region;
+
+/// Claim the memory region between two linker symbols as a mutable slice.
+///
+/// This is the mutable counterpart of [`claim_linker_region!`], with the same
+/// arguments, return conditions, and bounds macros. It has the same model,
+/// except that it borrows the allocation exclusively, as
+/// `&'static mut [MaybeUninit<u8>]`, rather than as cells. Use it for memory
+/// that is accessed only through Rust references, such as RAM.
+///
+/// # Usage
+///
+/// ```ignore
+/// // SAFETY: <explain how the requirements of `claim_linker_region_mut!` are
+/// // upheld>
+/// let app_memory: &'static mut [MaybeUninit<u8>] = unsafe {
+///     kernel::utilities::helpers::claim_linker_region_mut!(
+///         "_sappmem",
+///         "_eappmem",
+///         rv32i::support::linker_region_bounds,
+///     )
+/// }
+/// .expect("App memory region is invalid");
+/// ```
+///
+/// # Safety
+///
+/// This macro must be invoked in an `unsafe` context. Callers must ensure that,
+/// for the rest of the program:
+///
+/// - nothing else accesses the region `[$start_sym, $end_sym)`, including
+///   other Rust allocations, other claimed regions, hardware, and other
+///   software, and
+/// - the region is readable and writable.
+#[doc(inline)]
+pub use crate::__claim_linker_region_mut as claim_linker_region_mut;
+
 /// Reinterpret a `&mut usize` as a `&mut u32` (32-bit targets) or `&mut u64`
 /// (64-bit targets).
 ///
@@ -452,4 +654,115 @@ pub fn crc32_posix(b: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(test)]
+mod miri_tests {
+    use core::cell::UnsafeCell;
+    use core::mem::MaybeUninit;
+
+    const LEN: usize = 16;
+
+    /// Stand-in for a flash region: a foreign static with interior
+    /// mutability, as `claim_linker_region!` models it.
+    struct Flash([UnsafeCell<MaybeUninit<u8>>; LEN]);
+
+    // SAFETY: A Rust `static` must be `Sync`, unlike the foreign static it
+    // stands in for. Only `claim_shared_permits_writes_through_cells` accesses
+    // `FLASH`, from one thread.
+    unsafe impl Sync for Flash {}
+
+    static FLASH: Flash = Flash([const { UnsafeCell::new(MaybeUninit::new(0)) }; LEN]);
+
+    /// Stand-in for a RAM region, as `claim_linker_region_mut!` models it.
+    static mut RAM: [MaybeUninit<u8>; LEN] = [MaybeUninit::new(0); LEN];
+
+    // Stand-ins for an architecture bounds macro. The `asm!` in a real bounds
+    // macro is modeled as opaque code returning a pointer to the allocation
+    // that the linker created for the symbol pair; here, that allocation is a
+    // static. There is one macro per region, and each ignores the symbol names.
+
+    macro_rules! flash_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw const FLASH.0).cast_mut().cast::<u8>();
+            (start, start.addr() + LEN)
+        }};
+    }
+
+    macro_rules! ram_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw mut RAM).cast::<u8>();
+            (start, start.addr() + LEN)
+        }};
+    }
+
+    macro_rules! null_bounds {
+        ($start_sym:literal, $end_sym:literal) => {
+            (core::ptr::null_mut::<u8>(), 0_usize)
+        };
+    }
+
+    macro_rules! inverted_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw const FLASH.0).cast_mut().cast::<u8>();
+            (start, start.addr() - 1)
+        }};
+    }
+
+    macro_rules! too_long_bounds {
+        ($start_sym:literal, $end_sym:literal) => {{
+            let start = (&raw const FLASH.0).cast_mut().cast::<u8>();
+            (start, usize::MAX)
+        }};
+    }
+
+    #[test]
+    fn claim_shared_permits_writes_through_cells() {
+        // SAFETY: Only this test claims `FLASH`, which is readable, and it is
+        // accessed only through the returned cells.
+        let cells =
+            unsafe { super::claim_linker_region!("_sflash", "_eflash", flash_bounds) }.unwrap();
+        assert_eq!(cells.len(), LEN);
+
+        // Simulate a flash controller writing through a pointer derived from
+        // the cells, as the model permits.
+        let ptr = cells.as_ptr().cast_mut().cast::<u8>();
+        // SAFETY: `ptr` is derived from the cells, and `3 < LEN`.
+        unsafe { ptr.add(3).write_volatile(0xAA) };
+
+        // SAFETY: Every byte of `FLASH` is initialized, and nothing writes the
+        // cells while they are read.
+        unsafe {
+            assert_eq!(cells[3].get().read().assume_init(), 0xAA);
+            assert_eq!(cells[2].get().read().assume_init(), 0);
+        }
+    }
+
+    #[test]
+    fn claim_mut_permits_rust_writes() {
+        // SAFETY: Only this test claims `RAM`, which is readable and writable,
+        // and it is accessed only through the returned slice.
+        let ram = unsafe { super::claim_linker_region_mut!("_sram", "_eram", ram_bounds) }.unwrap();
+        assert_eq!(ram.len(), LEN);
+
+        ram[5] = MaybeUninit::new(0x55);
+        // SAFETY: Every byte of `RAM` is initialized.
+        unsafe {
+            assert_eq!(ram[5].assume_init(), 0x55);
+            assert_eq!(ram[4].assume_init(), 0);
+        }
+    }
+
+    #[test]
+    fn claim_rejects_invalid_regions() {
+        // SAFETY: These regions are rejected before any slice is created.
+        unsafe {
+            assert!(super::claim_linker_region!("_snull", "_enull", null_bounds).is_none());
+            assert!(super::claim_linker_region_mut!("_snull", "_enull", null_bounds).is_none());
+            assert!(
+                super::claim_linker_region!("_sinverted", "_einverted", inverted_bounds).is_none()
+            );
+            assert!(super::claim_linker_region!("_slong", "_elong", too_long_bounds).is_none());
+        }
+    }
 }
