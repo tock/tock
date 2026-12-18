@@ -316,9 +316,17 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
     // PROCESS LOADING
     //--------------------------------------------------------------------------
 
+    // Most boards claim app flash and create the `ReadOnlyFlashClaim` in one
+    // step. This board keeps the claimed region, because `dynamic_app_storage`
+    // below also needs a pointer derived from it.
+    //
     // SAFETY: `_sapps` and `_eapps` bound the app flash region in the
-    // standard Tock linker script, and it is readable. Nothing else accesses
-    // it except through these cells.
+    // standard Tock linker script, and it is readable. This is the only place
+    // in the program that claims this region, and nothing else accesses it
+    // except through the region returned here.
+    //
+    // Note: this requires a global/uniqueness guarantee.
+    // See <https://github.com/tock/tock/issues/5250>.
     let app_flash_cells = unsafe {
         kernel::utilities::helpers::claim_linker_region!(
             "_sapps",
@@ -326,11 +334,11 @@ unsafe fn start() -> (&'static kernel::Kernel, Platform, &'static ChipHw) {
             cortexm4::support::linker_region_bounds
         )
     }
-    .unwrap();
+    .expect("App flash region is invalid");
     // SAFETY: QEMU initializes all of this memory before the kernel starts,
-    // and this is the only claim created from these cells. Nothing else
-    // accesses them, apart from `dynamic_app_storage` below, which writes them
-    // through its own pointer.
+    // and this is the only `ReadOnlyFlashClaim` created from the claimed
+    // region. Nothing else accesses it, apart from `dynamic_app_storage`
+    // below, which writes it through its own pointer.
     // TODO(strict-prov): [flash-hil] Have `dynamic_app_storage` write through
     // a claim.
     let app_flash = unsafe { kernel::process_flash::ReadOnlyFlashClaim::new(app_flash_cells) };
