@@ -8,8 +8,10 @@ use kernel::ErrorCode;
 use kernel::deferred_call::{DeferredCall, DeferredCallClient};
 use kernel::hil;
 use kernel::platform::chip::ClockInterface;
+use kernel::platform::chip::PanicWriter;
 use kernel::utilities::StaticRef;
 use kernel::utilities::cells::{OptionalCell, TakeCell};
+use kernel::utilities::io_write::IoWrite;
 use tock_registers_v0::interfaces::{ReadWriteable, Readable, Writeable};
 use tock_registers_v0::registers::{ReadOnly, ReadWrite};
 use tock_registers_v0::{register_bitfields, register_structs};
@@ -382,11 +384,39 @@ impl<'a> Usart<'a> {
         self.clock.disable();
     }
 
-    // for use by panic in io.rs
-    pub fn send_byte(&self, byte: u8) {
-        // loop till TXE (Transmit data register empty) becomes 1
-        while !self.registers.isr.is_set(ISR::TXE) {}
-        self.registers.tdr.set(byte.into());
+    /// Bring the USART up with the fixed 115200 8N1 configuration this
+    /// driver supports.
+    ///
+    /// Shared by the [`hil::uart::Configure`] implementation and by the
+    /// panic writer, which uses this when the kernel did not configure the
+    /// USART before the panic occurred.
+    fn configure_registers(registers: &UsartRegisters) {
+        // Configure the word length - 0: 1 Start bit, 8 Data bits, n Stop bits
+        registers.cr1.modify(CR1::M0::CLEAR);
+        registers.cr1.modify(CR1::M1::CLEAR);
+
+        // Set the stop bit length - 00: 1 Stop bits
+        registers.cr2.modify(CR2::STOP.val(0b00_u32));
+
+        // Set no parity
+        registers.cr1.modify(CR1::PCE::CLEAR);
+
+        // Set the baud rate. By default OVER8 is 0 (oversampling by 16) and
+        // PCLK1 is at 8Mhz. The desired baud rate is 115.2KBps. So according
+        // to Table 159 of reference manual, the value for BRR is 69.444 (0x45)
+        // DIV_Fraction = 0x5
+        // DIV_Mantissa = 0x4
+        registers.brr.modify(BRR::DIV_Fraction.val(0x5_u32));
+        registers.brr.modify(BRR::DIV_Mantissa.val(0x4_u32));
+
+        // Enable transmit block
+        registers.cr1.modify(CR1::TE::SET);
+
+        // Enable receive block
+        registers.cr1.modify(CR1::RE::SET);
+
+        // Enable USART
+        registers.cr1.modify(CR1::UE::SET);
     }
 
     fn enable_transmit_interrupt(&self) {
@@ -579,32 +609,7 @@ impl hil::uart::Configure for Usart<'_> {
             );
         }
 
-        // Configure the word length - 0: 1 Start bit, 8 Data bits, n Stop bits
-        self.registers.cr1.modify(CR1::M0::CLEAR);
-        self.registers.cr1.modify(CR1::M1::CLEAR);
-
-        // Set the stop bit length - 00: 1 Stop bits
-        self.registers.cr2.modify(CR2::STOP.val(0b00_u32));
-
-        // Set no parity
-        self.registers.cr1.modify(CR1::PCE::CLEAR);
-
-        // Set the baud rate. By default OVER8 is 0 (oversampling by 16) and
-        // PCLK1 is at 8Mhz. The desired baud rate is 115.2KBps. So according
-        // to Table 159 of reference manual, the value for BRR is 69.444 (0x45)
-        // DIV_Fraction = 0x5
-        // DIV_Mantissa = 0x4
-        self.registers.brr.modify(BRR::DIV_Fraction.val(0x5_u32));
-        self.registers.brr.modify(BRR::DIV_Mantissa.val(0x4_u32));
-
-        // Enable transmit block
-        self.registers.cr1.modify(CR1::TE::SET);
-
-        // Enable receive block
-        self.registers.cr1.modify(CR1::RE::SET);
-
-        // Enable USART
-        self.registers.cr1.modify(CR1::UE::SET);
+        Self::configure_registers(&self.registers);
 
         Ok(())
     }
@@ -667,5 +672,109 @@ impl ClockInterface for UsartClock<'_> {
 
     fn disable(&self) {
         self.0.disable();
+    }
+}
+
+struct UsartPanicWriter {
+    registers: StaticRef<UsartRegisters>,
+}
+
+impl IoWrite for UsartPanicWriter {
+    fn write(&mut self, buf: &[u8]) -> usize {
+        for &byte in buf {
+            while !self.registers.isr.is_set(ISR::TXE) {}
+            self.registers.tdr.set(byte as u32);
+        }
+        buf.len()
+    }
+}
+
+impl core::fmt::Write for UsartPanicWriter {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        self.write(s.as_bytes());
+        Ok(())
+    }
+}
+
+/// Configuration for the synchronous USART panic writer.
+///
+/// A USART which the kernel already configured is used as is. Otherwise, it
+/// is brought up with the fixed 115200 8N1 configuration this driver
+/// supports; there is no `params` to pass in, since that is the only
+/// configuration it ever supports.
+pub struct UsartPanicWriterConfig<'a> {
+    registers: StaticRef<UsartRegisters>,
+    /// The USART's peripheral clock.
+    ///
+    /// The panic writer enables this itself, so that it can configure and use
+    /// the USART even if the kernel never clocked it (e.g. the panic happened
+    /// before the console was set up).
+    clock: rcc::PeripheralClock<'a>,
+}
+
+impl<'a> UsartPanicWriterConfig<'a> {
+    /// Panic writer configuration for USART1.
+    pub const fn new_usart1(rcc: &'a rcc::Rcc) -> Self {
+        Self {
+            registers: USART1_BASE,
+            clock: rcc::PeripheralClock::new(
+                rcc::PeripheralClockType::APB2(rcc::PCLK2::USART1),
+                rcc,
+            ),
+        }
+    }
+
+    /// Panic writer configuration for USART2.
+    pub const fn new_usart2(rcc: &'a rcc::Rcc) -> Self {
+        Self {
+            registers: USART2_BASE,
+            clock: rcc::PeripheralClock::new(
+                rcc::PeripheralClockType::APB1(rcc::PCLK1::USART2),
+                rcc,
+            ),
+        }
+    }
+
+    /// Panic writer configuration for USART3.
+    pub const fn new_usart3(rcc: &'a rcc::Rcc) -> Self {
+        Self {
+            registers: USART3_BASE,
+            clock: rcc::PeripheralClock::new(
+                rcc::PeripheralClockType::APB1(rcc::PCLK1::USART3),
+                rcc,
+            ),
+        }
+    }
+}
+
+impl<'a> PanicWriter for Usart<'a> {
+    type Config = UsartPanicWriterConfig<'a>;
+
+    fn create_panic_writer(
+        config: Self::Config,
+        _panic: &core::panic::PanicInfo,
+    ) -> impl IoWrite + core::fmt::Write {
+        let registers = config.registers;
+
+        // Ensure the USART is actually clocked, regardless of whether the
+        // kernel already did so. This guarantees that the register writes
+        // below take effect and that polling the status flags in `write()`
+        // will not spin forever.
+        config.clock.enable();
+
+        if registers.brr.read(BRR::DIV_Mantissa) == 0 {
+            // No baud rate was set yet, so bring the USART up from reset.
+            Self::configure_registers(&registers);
+        } else {
+            // The kernel already set a baud rate, so the USART is
+            // configured. Keep that configuration and only make sure the
+            // transmitter is on and that no interrupts fire while the bytes
+            // are polled out.
+            registers
+                .cr1
+                .modify(CR1::TE::SET + CR1::UE::SET + CR1::TXEIE::CLEAR + CR1::RXNEIE::CLEAR);
+        }
+
+        UsartPanicWriter { registers }
     }
 }
