@@ -146,7 +146,7 @@ static TESTS: &[TestCase] = &[
             TestStep::SendSerial("help\n\r"),
             TestStep::WaitSerialInOrder {
                 needles: &[
-                    "Valid commands are: help status list stop start fault boot terminate process kernel reset panic console-start console-stop",
+                    "Valid commands are: help status list stop start fault boot terminate process kernel reset hardfault panic console-start console-stop",
                 ],
                 timeout: Duration::from_secs(10),
             },
