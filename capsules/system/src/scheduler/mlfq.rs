@@ -148,12 +148,24 @@ impl<A: 'static + time::Alarm<'static>, C: Chip> Scheduler<C> for MLFQSched<'_, 
             return SchedulingDecision::TrySleep;
         }
         let node_ref = node_ref_opt.unwrap();
-        // Schedule for (timeslice - runtime) us
-        let timeslice = self.get_timeslice_us(queue_idx) - node_ref.state.us_used_this_queue.get();
+        // Schedule for (timeslice - runtime) us.
+        //
+        // A process may have no time remaining in its queue. In that case,
+        // `NonZeroU32::new` would produce `None`. However, we must not pass
+        // `None` then, as that runs the process without any time limit.
+        // Instead, pass the shortest possible timeslice: the kernel does not
+        // execute a process with so little time left (checks for
+        // `MIN_QUANTA_THRESHOLD_US`), and reports `TimesliceExpired`.
+        // `result()` then moves the process down one queue.
+        let timeslice = NonZeroU32::new(
+            self.get_timeslice_us(queue_idx)
+                .saturating_sub(node_ref.state.us_used_this_queue.get()),
+        )
+        .unwrap_or(NonZeroU32::MIN);
         let next = node_ref.proc.get().unwrap().processid();
         self.last_queue_idx.set(queue_idx);
 
-        SchedulingDecision::RunProcess((next, NonZeroU32::new(timeslice)))
+        SchedulingDecision::RunProcess((next, Some(timeslice)))
     }
 
     fn result(&self, result: StoppedExecutingReason, execution_time_us: Option<u32>) {
