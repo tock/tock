@@ -256,8 +256,7 @@ fn esp32_c3_mpu_stack_growth() -> Result<(), Error> {
     let mut p = esp32_c3_flash(&app).unwrap();
 
     p.exp_string("This test should recursively add stack frames until exceeding")?;
-    p.exp_string("panicked at 'Process mpu_stack_growth had a fault'")?;
-    p.exp_string("EXCEEDED!")?;
+    p.exp_string("Process mpu_stack_growth faulted and was stopped.")?;
 
     Ok(())
 }
@@ -274,7 +273,7 @@ fn esp32_c3_mpu_walk_region() -> Result<(), Error> {
     p.exp_string("MPU Walk Regions")?;
     p.exp_string("Walking flash")?;
     // p.exp_string("Will overrun")?;
-    // p.exp_string("panicked at 'Process mpu_walk_region had a fault'")?;
+    // p.exp_string("Process mpu_walk_region faulted and was stopped.")?;
 
     Ok(())
 }

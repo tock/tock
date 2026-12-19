@@ -37,8 +37,8 @@ const UART_RXD: Pin = Pin::P0_08;
 pub mod io;
 
 /// How should the kernel respond when a process faults.
-pub const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
-    capsules_system::process_policies::PanicFaultPolicy {};
+pub const FAULT_RESPONSE: capsules_system::process_policies::StopWithDebugFaultPolicy =
+    capsules_system::process_policies::StopWithDebugFaultPolicy {};
 
 /// Number of concurrent processes this platform supports.
 pub const NUM_PROCS: usize = 8;

@@ -660,7 +660,7 @@ unsafe fn start() -> (
         chip,
         app_flash,
         app_memory,
-        &capsules_system::process_policies::PanicFaultPolicy {},
+        &capsules_system::process_policies::StopWithDebugFaultPolicy {},
         &create_capability!(capabilities::ProcessManagementCapability),
     );
 

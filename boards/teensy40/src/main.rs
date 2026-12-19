@@ -40,8 +40,8 @@ static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterI
     SingleThreadValue::new();
 
 /// What should we do if a process faults?
-const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
-    capsules_system::process_policies::PanicFaultPolicy {};
+const FAULT_RESPONSE: capsules_system::process_policies::StopWithDebugFaultPolicy =
+    capsules_system::process_policies::StopWithDebugFaultPolicy {};
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
 type SchedulerTimerInUse = cortexm7::systick::SysTick<cortexm7::systick::FixedMhz<792>>;
