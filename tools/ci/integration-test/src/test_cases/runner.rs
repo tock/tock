@@ -5,13 +5,22 @@
 //! Execution of a test's [`Step`](super::steps::Step)s on a board.
 
 use super::{App, Requirement, TestCase};
-use crate::boards::{Dut, Timing, Uart};
-use anyhow::{Context, Result, anyhow, ensure};
+use crate::boards::{Board, Dut, Timing, Uart};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use log::info;
 use serde::Serialize;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// Delay after each byte typed on the console. Consoles may drop input which
+/// arrives faster than they process it.
+const TYPING_DELAY: Duration = Duration::from_millis(10);
+
+/// Return the time it takes to type `text` on the console.
+pub(super) fn typing_time(text: &str) -> Duration {
+    TYPING_DELAY * text.len() as u32
+}
 
 /// Return an error if the operation `what`, which started at `start`, took
 /// longer than `bound`.
@@ -96,6 +105,7 @@ pub fn run(
             .collect(),
         timing,
         boot: timing.boot,
+        budget: None,
     };
     match case.steps.iter().try_for_each(|step| step.run(&mut ctx)) {
         Ok(()) => TestOutcome::Passed,
@@ -115,9 +125,40 @@ pub struct Ctx<'a> {
     /// Boot time which the test has not waited for yet. This time is added to
     /// the timeout of the next wait.
     boot: Duration,
+    /// Budget remaining for the running [`Within`](super::steps::Within) step,
+    /// if any.
+    pub(super) budget: Option<Duration>,
 }
 
 impl Ctx<'_> {
+    /// Charge `time` against the budget of the running `Within` step.
+    fn charge(&mut self, time: Duration) -> Result<()> {
+        // This logic is over-engineered right now, but is used to calculate
+        // hardware reservations once Treadmill support lands.
+        //
+        // If not in a `Within` step, we don't need to charge anything; the
+        // timing costs are statically known.
+        let Some(budget) = &mut self.budget else {
+            return Ok(());
+        };
+
+        match budget.checked_sub(time) {
+            Some(left) => {
+                *budget = left;
+                Ok(())
+            }
+            None => bail!(
+                "Within budget too short on {}: needs {time:?} more, {budget:?} left",
+                self.dut.board()
+            ),
+        }
+    }
+
+    /// Return the board the test runs on.
+    pub fn board(&self) -> &'static Board {
+        self.dut.board()
+    }
+
     /// Return the TAB of `app`, one of [`TestCase::apps`] or
     /// [`TestCase::build_only_apps`].
     #[expect(dead_code, reason = "no test uses build-only apps yet")]
@@ -142,11 +183,25 @@ impl Ctx<'_> {
     /// Wait for `needle` on the console. This returns the output up to and
     /// including `needle`.
     pub fn expect(&mut self, needle: &str) -> Result<String> {
+        self.charge(self.timing.expect)?;
         // Only the first wait includes the boot time, matching
         // `TestCase::worst_case`. Taking it resets `self.boot` to zero for
         // all later waits.
         let timeout = self.timing.expect + mem::take(&mut self.boot);
         self.uart()?.wait_for(needle, timeout)
+    }
+
+    /// Type `text` on the console.
+    pub fn send(&mut self, text: &str) -> Result<()> {
+        self.charge(typing_time(text))?;
+        self.uart()?.write_slowly(text.as_bytes(), TYPING_DELAY)
+    }
+
+    /// Sleep for `duration`.
+    pub fn sleep(&mut self, duration: Duration) -> Result<()> {
+        self.charge(duration)?;
+        std::thread::sleep(duration);
+        Ok(())
     }
 }
 
@@ -156,7 +211,7 @@ mod tests {
     use crate::boards::Board;
     use crate::boards::helpers::console_buffer::ConsoleBuffer;
     use crate::boards::qemu_rv64_virt::QEMU_RV64_VIRT;
-    use crate::test_cases::steps::{Expect, Step};
+    use crate::test_cases::steps::{Expect, Send, Sleep, Step, Within};
 
     /// Mock board with `output` pending on its console.
     struct Console {
@@ -164,6 +219,9 @@ mod tests {
     }
 
     impl Uart for Console {
+        fn send(&mut self, _: &[u8]) -> Result<()> {
+            Ok(())
+        }
         fn receive_until(&mut self, needle: &str, _: Duration) -> Result<String> {
             self.output
                 .take_through(needle)
@@ -228,6 +286,39 @@ mod tests {
             TestOutcome::Passed
         );
         assert_eq!(run_on("b", requires, &[&Expect("a")]), failed("no \"a\""));
+    }
+
+    #[test]
+    fn costs_add_up() {
+        const STEPS: &[&dyn Step] = &[
+            &Expect("a"),
+            &Send("ab"),
+            &Sleep(Duration::from_secs(1)),
+            &Expect("b"),
+            &Within(Duration::from_secs(7), |_| Ok(())),
+        ];
+        let t = timing();
+        assert_eq!(
+            STEPS.iter().map(|step| step.cost(t)).sum::<Duration>(),
+            2 * t.expect + Duration::from_millis(20) + Duration::from_secs(8)
+        );
+    }
+
+    #[test]
+    fn within_charges_its_budget() {
+        const STEPS: &[&dyn Step] = &[&Within(Duration::from_secs(4), |ctx| {
+            ctx.send("ab")?;
+            ctx.expect("a")?;
+            ctx.expect("b").map(drop)
+        })];
+        let expect = timing().expect;
+        let left = Duration::from_secs(4) - Duration::from_millis(20) - expect;
+        assert_eq!(
+            run_on("ab", &[Requirement::Uart], STEPS),
+            failed(&format!(
+                "Within budget too short on qemu_rv64_virt: needs {expect:?} more, {left:?} left"
+            ))
+        );
     }
 
     #[test]

@@ -4,19 +4,31 @@
 
 mod runner;
 mod steps;
+mod util;
 
 // Test definitions in modules:
+mod boot;
+mod c_hello_and_printf_long;
+mod console;
+mod exit;
 mod hello_loop;
 mod hello_world;
+mod hello_world_process_console;
 mod ipc_rot13;
 mod lua_hello;
 mod malloc_test01;
 mod malloc_test02;
 mod printf_long;
+mod process_console_hardfault;
+mod process_console_help;
+mod process_console_list;
+mod process_console_restart;
+mod process_console_stop_start;
 mod stack_size_test01;
 mod stack_size_test02;
+mod unexpected_rx;
 
-pub use runner::{TestOutcome, run};
+pub use runner::{Ctx, TestOutcome, run};
 use steps::Step;
 
 use crate::boards::{BOARDS, Board};
@@ -45,6 +57,8 @@ static TESTS_BY_ID: LazyLock<HashMap<&'static str, &'static TestCase>> = LazyLoc
 pub enum Requirement {
     /// The board has a console.
     Uart,
+    /// The kernel runs a process console on its console UART.
+    ProcessConsole,
     /// The kernel has the IPC driver.
     IpcDriver,
 }
@@ -54,6 +68,7 @@ impl Requirement {
     pub fn describe(&self) -> &'static str {
         match self {
             Requirement::Uart => "console",
+            Requirement::ProcessConsole => "ProcessConsole",
             Requirement::IpcDriver => "IpcDriver",
         }
     }
@@ -81,7 +96,7 @@ pub struct TestCase {
     /// Apps to install before the test runs.
     pub apps: &'static [App],
     /// Apps which are only built but not installed (e.g., to test dynamic app
-    /// loading). Tests get their TABs from `Ctx::tab`.
+    /// loading). Tests get their TABs from [`Ctx::tab`].
     pub build_only_apps: &'static [App],
     /// Boards on which the test is known to fail (e.g., because of a kernel bug
     /// which is yet to be fixed), along with a reason.
@@ -207,6 +222,9 @@ mod tests {
         };
         assert_eq!(boards("hello_world").len(), BOARDS.len());
         assert_eq!(boards("ipc_rot13"), ["qemu_rv64_virt"]);
+        // hifive1_qemu supports only tests with one app:
+        assert!(!boards("c_hello_and_printf_long").contains(&"hifive1_qemu"));
+        assert!(boards("printf_long").contains(&"hifive1_qemu"));
     }
 
     #[test]

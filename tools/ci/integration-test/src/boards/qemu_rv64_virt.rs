@@ -14,7 +14,11 @@ pub static QEMU_RV64_VIRT: Board = Board {
     dir: "boards/configurations/qemu_rv64_virt/qemu_rv64_virt-test-ci",
     kernel: "target/riscv64imac-unknown-none-elf/release/qemu_rv64_virt-test-ci.bin",
     libtock_c_targets: &["$(QEMU_RV64_VIRT_TOCK_TARGETS)"],
-    meets_requirements: &[Requirement::Uart, Requirement::IpcDriver],
+    meets_requirements: &[
+        Requirement::Uart,
+        Requirement::ProcessConsole,
+        Requirement::IpcDriver,
+    ],
     check_test_unsupported: |_| Ok(()),
     timing: TIMING,
     open: |tock| {
