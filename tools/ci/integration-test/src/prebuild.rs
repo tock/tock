@@ -72,7 +72,7 @@ fn boards_using(plan: &Plan, label: &str) -> Vec<&'static str> {
     let mut boards: Vec<&str> = plan
         .tests
         .iter()
-        .filter(|t| t.kernel == label || t.apps.iter().any(|a| a == label))
+        .filter(|t| t.kernel == label || t.apps.contains(label))
         .map(|t| t.board.name)
         .collect();
     boards.sort_unstable();

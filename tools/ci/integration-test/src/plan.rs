@@ -50,8 +50,9 @@ pub struct PlannedTest {
     pub board: &'static Board,
     /// Label of the kernel artifact.
     pub kernel: String,
-    /// Labels of the app artifacts.
-    pub apps: Vec<String>,
+    /// Labels of all app artifacts the test uses (both [`TestCase::apps`] and
+    /// [`TestCase::build_only_apps`]).
+    pub apps: BTreeSet<String>,
 }
 
 impl PlannedTest {
@@ -82,6 +83,20 @@ pub enum BuildSpec {
 }
 
 impl BuildSpec {
+    /// Return the spec to build `app` for `board`.
+    pub fn for_app(app: &App, board: &Board) -> BuildSpec {
+        match app {
+            App::LibtockCExample(name) => BuildSpec::LibtockCApp {
+                name: name.to_string(),
+                libtock_c_targets: board
+                    .libtock_c_targets
+                    .iter()
+                    .map(|t| t.to_string())
+                    .collect(),
+            },
+        }
+    }
+
     /// Return the file name of the artifact with `label` built from this spec.
     pub fn file_name(&self, label: &str) -> String {
         let extension = match self {
@@ -97,7 +112,7 @@ impl BuildSpec {
     /// SHA-256 hash of the spec's JSON. Thus, identical specs map to the same
     /// label, and different specs sharing a readable name receive different
     /// labels.
-    fn label(&self) -> String {
+    pub fn label(&self) -> String {
         let name = match self {
             BuildSpec::TockKernel { board } => format!("tock-kernel-{board}"),
             BuildSpec::LibtockCApp { name, .. } => format!("libtock-c-app-{name}"),
@@ -144,20 +159,11 @@ impl Plan {
         for test in TESTS {
             for board in test.boards() {
                 let kernel = plan.add_artifact(BuildSpec::TockKernel { board });
-                let libtock_c_targets: BTreeSet<String> = board
-                    .libtock_c_targets
-                    .iter()
-                    .map(|t| t.to_string())
-                    .collect();
                 let apps = test
                     .apps
                     .iter()
-                    .map(|app| match app {
-                        App::LibtockCExample(name) => plan.add_artifact(BuildSpec::LibtockCApp {
-                            name: name.to_string(),
-                            libtock_c_targets: libtock_c_targets.clone(),
-                        }),
-                    })
+                    .chain(test.build_only_apps)
+                    .map(|app| plan.add_artifact(BuildSpec::for_app(app, board)))
                     .collect();
                 plan.tests.push(PlannedTest {
                     test,

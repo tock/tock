@@ -4,13 +4,13 @@
 
 //! Execution of a test's [`Step`](super::steps::Step)s on a board.
 
-use super::{Requirement, TestCase};
+use super::{App, Requirement, TestCase};
 use crate::boards::{Dut, Timing, Uart};
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use log::info;
 use serde::Serialize;
 use std::mem;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Return an error if the operation `what`, which started at `start`, took
@@ -52,8 +52,16 @@ impl TestOutcome {
 
 /// Flash `kernel` and `apps` onto `dut` and run the steps of `case`.
 ///
-/// Flashing failures are reported as infrastructure failures.
-pub fn run(dut: &mut dyn Dut, case: &TestCase, kernel: &Path, apps: &[&Path]) -> TestOutcome {
+/// `apps` and `build_only_apps` are the TABs of [`TestCase::apps`] and
+/// [`TestCase::build_only_apps`], in their order there. Flashing failures are
+/// reported as infrastructure failures.
+pub fn run(
+    dut: &mut dyn Dut,
+    case: &TestCase,
+    kernel: &Path,
+    apps: &[&Path],
+    build_only_apps: &[&Path],
+) -> TestOutcome {
     let timing = &dut.board().timing;
     let start = Instant::now();
 
@@ -70,6 +78,17 @@ pub fn run(dut: &mut dyn Dut, case: &TestCase, kernel: &Path, apps: &[&Path]) ->
     let mut ctx = Ctx {
         dut,
         requires: case.requires,
+        tabs: case
+            .apps
+            .iter()
+            .chain(case.build_only_apps)
+            .copied()
+            .zip(
+                apps.iter()
+                    .chain(build_only_apps)
+                    .map(|tab| tab.to_path_buf()),
+            )
+            .collect(),
         timing,
         boot: timing.boot,
     };
@@ -85,6 +104,8 @@ pub fn run(dut: &mut dyn Dut, case: &TestCase, kernel: &Path, apps: &[&Path]) ->
 pub struct Ctx<'a> {
     dut: &'a mut dyn Dut,
     requires: &'static [Requirement],
+    /// TABs of the apps of the test, installed or not.
+    tabs: Vec<(App, PathBuf)>,
     timing: &'static Timing,
     /// Boot time which the test has not waited for yet. This time is added to
     /// the timeout of the next wait.
@@ -92,6 +113,17 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// Return the TAB of `app`, one of [`TestCase::apps`] or
+    /// [`TestCase::build_only_apps`].
+    #[expect(dead_code, reason = "no test uses build-only apps yet")]
+    pub fn tab(&self, app: App) -> Result<&Path> {
+        self.tabs
+            .iter()
+            .find(|(a, _)| *a == app)
+            .map(|(_, tab)| tab.as_path())
+            .with_context(|| format!("{app:?} is no app of the test"))
+    }
+
     fn uart(&mut self) -> Result<&mut dyn Uart> {
         ensure!(
             self.requires.contains(&Requirement::Uart),
@@ -165,13 +197,14 @@ mod tests {
             id: "test",
             requires,
             apps: &[],
+            build_only_apps: &[],
             steps,
         };
         let mut console = Console {
             output: ConsoleBuffer::new(),
         };
         console.output.push(output.as_bytes());
-        run(&mut console, &case, Path::new("kernel"), &[])
+        run(&mut console, &case, Path::new("kernel"), &[], &[])
     }
 
     fn failed(reason: &str) -> TestOutcome {

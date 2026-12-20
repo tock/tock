@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-use crate::plan::{Plan, Selection};
+use crate::plan::{BuildSpec, Plan, Selection};
 use crate::prebuild::{self, BuildArgs};
-use crate::test_cases::TestOutcome;
+use crate::test_cases::{App, TestOutcome};
 use anyhow::{Result, bail, ensure};
 use fs_err as fs;
 use log::{info, warn};
@@ -148,15 +148,23 @@ fn run_tests(plan: &Plan, artifacts: &Path, tock: &Path, log_dir: &Path) -> Vec<
         let id = planned.id();
         info!("=== {id} ===");
         let kernel = plan.artifact_path(artifacts, &planned.kernel);
-        let apps: Vec<PathBuf> = planned
-            .apps
-            .iter()
-            .map(|label| plan.artifact_path(artifacts, label))
-            .collect();
+        // `planned.apps` contains both installed and build-only apps, in no
+        // particular order. Look them up separately, preserving the order of
+        // each list:
+        let tabs = |apps: &[App]| -> Vec<PathBuf> {
+            apps.iter()
+                .map(|app| BuildSpec::for_app(app, planned.board).label())
+                .map(|label| plan.artifact_path(artifacts, &label))
+                .collect()
+        };
+        let apps = tabs(planned.test.apps);
         let apps: Vec<&Path> = apps.iter().map(PathBuf::as_path).collect();
+        let build_only_apps = tabs(planned.test.build_only_apps);
+        let build_only_apps: Vec<&Path> = build_only_apps.iter().map(PathBuf::as_path).collect();
 
         let mut dut = (planned.board.open)(tock);
-        let outcome = crate::test_cases::run(&mut *dut, planned.test, &kernel, &apps);
+        let outcome =
+            crate::test_cases::run(&mut *dut, planned.test, &kernel, &apps, &build_only_apps);
         if let Some(uart) = dut.uart() {
             write_log(log_dir, &id, uart.transcript());
         }

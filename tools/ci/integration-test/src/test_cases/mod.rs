@@ -38,7 +38,12 @@ pub enum Requirement {
     Uart,
 }
 
-/// App to install for a test.
+/// App specification.
+///
+/// This describes and identifies Tock apps that are used by test cases, either
+/// pre-installed or pre-built and available to be installed during the test.
+/// This can be used to generate a [`BuildSpec`](crate::plan::BuildSpec) which
+/// describes how to build an app for a given board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum App {
     /// libtock-c app (a path under libtock-c's `examples/` dir)
@@ -52,8 +57,11 @@ pub struct TestCase {
     pub id: &'static str,
     /// Requirements on the DUTs that this test case can operate on.
     pub requires: &'static [Requirement],
-    /// Apps to install.
+    /// Apps to install before the test runs.
     pub apps: &'static [App],
+    /// Apps which are only built but not installed (e.g., to test dynamic app
+    /// loading). Tests get their TABs from `Ctx::tab`.
+    pub build_only_apps: &'static [App],
     /// Steps of the test, which are executed in order.
     pub steps: &'static [&'static dyn Step],
 }
