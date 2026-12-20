@@ -7,6 +7,7 @@ mod steps;
 
 // Test definitions in modules:
 mod hello_world;
+mod stack_size_test02;
 
 pub use runner::{TestOutcome, run};
 use steps::Step;
@@ -110,7 +111,9 @@ impl TestCase {
             missing.dedup();
             return Some(format!("{board} does not provide {}", missing.join(", ")));
         }
-        None
+        (board.check_test_unsupported)(self)
+            .err()
+            .map(|reason| format!("{board} does not support the test: {reason}"))
     }
 
     /// Return the longest time the test may take on `board`. This includes

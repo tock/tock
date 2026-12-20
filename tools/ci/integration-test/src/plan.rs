@@ -371,6 +371,18 @@ mod tests {
     }
 
     #[test]
+    fn selecting_a_test_a_board_cannot_run_names_the_reason() {
+        let error = |selector: &str| {
+            let selection = Selection {
+                tests: vec![selector.parse().unwrap()],
+            };
+            Plan::compute(&selection).err().unwrap().to_string()
+        };
+        let limited = error("stack_size_test02@hifive1_qemu");
+        assert!(limited.contains("does not support the test"), "{limited}");
+    }
+
+    #[test]
     fn selectors_need_a_known_test_and_board() {
         assert!("hello_world".parse::<Selector>().is_err());
         assert!("no_such_test@allboards".parse::<Selector>().is_err());

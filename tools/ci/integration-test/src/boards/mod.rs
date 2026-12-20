@@ -9,7 +9,7 @@ pub mod helpers;
 pub mod hifive1_qemu;
 pub mod qemu_rv64_virt;
 
-use crate::test_cases::Requirement;
+use crate::test_cases::{Requirement, TestCase};
 use anyhow::{Result, anyhow};
 use std::collections::HashMap;
 use std::path::Path;
@@ -59,6 +59,16 @@ pub struct Board {
     pub libtock_c_targets: &'static [&'static str],
     /// Requirements of tests which the board meets.
     pub meets_requirements: &'static [Requirement],
+    /// Check if a test is unsupported on the board, although the board provides
+    /// all of its requirements.
+    ///
+    /// Returns `Ok(())` if the test is supported, or the reason it is not as an
+    /// error.
+    ///
+    /// This is for limits of the board other than missing requirements, such as
+    /// the number of apps its kernel can load. Most boards support every test,
+    /// with `|_| Ok(())`.
+    pub check_test_unsupported: fn(&TestCase) -> Result<(), String>,
     /// Upper bounds on the duration of certain board-specific operations.
     pub timing: Timing,
     /// Open the board for running tests, with the Tock repository at the given

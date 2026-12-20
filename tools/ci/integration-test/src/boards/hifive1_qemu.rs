@@ -15,6 +15,22 @@ pub static HIFIVE1_QEMU: Board = Board {
     kernel: "target/riscv32imac-unknown-none-elf/release/hifive1.elf",
     libtock_c_targets: &["rv32imac|rv32imac.0x20040080.0x80002800|0x20040080|0x80002800"],
     meets_requirements: &[Requirement::Uart],
+    // The board doesn't have sufficient RAM for more than one app or large
+    // apps:
+    check_test_unsupported: |test| {
+        if test.apps.len() > 1 {
+            return Err(format!(
+                "the test installs {} apps, but the board loads only one",
+                test.apps.len()
+            ));
+        }
+
+        if test.id == "stack_size_test02" {
+            return Err("the app needs more than the 6 KiB of app RAM".into());
+        }
+
+        Ok(())
+    },
     timing: TIMING,
     open: |tock| {
         Box::new(Qemu::new(
