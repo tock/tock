@@ -270,7 +270,16 @@ impl Uart for Qemu {
     fn receive_until(&mut self, needle: &str, timeout: Duration) -> Result<String> {
         let deadline = Instant::now() + timeout;
         let mut chunk = [0u8; 256];
-        while Instant::now() < deadline {
+        loop {
+            // Check the buffer first. The text may have arrived with an earlier
+            // read, and QEMU may have closed the console since:
+            if let Some(out) = self.output.take_through(needle) {
+                return Ok(out);
+            }
+            if Instant::now() >= deadline {
+                return Err(self.output.timeout_error(needle));
+            }
+
             let console = self.console.as_mut().context("QEMU is not running")?;
             match console.read(&mut chunk) {
                 Ok(0) => bail!("QEMU closed the console"),
@@ -280,14 +289,37 @@ impl Uart for Qemu {
                 }
                 Err(e) => return Err(e.into()),
             }
-            if let Some(out) = self.output.take_through(needle) {
-                return Ok(out);
-            }
         }
-        Err(self.output.timeout_error(needle))
     }
 
     fn transcript(&mut self) -> &[u8] {
         self.output.transcript()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boards::qemu_rv64_virt::QEMU_RV64_VIRT;
+
+    #[test]
+    fn buffered_output_is_available_after_qemu_exits() {
+        let (console, mut qemu) = UnixStream::pair().unwrap();
+        qemu.write_all(b"first second").unwrap();
+        drop(qemu);
+
+        let layout = Layout {
+            board: "",
+            kernel: 0,
+            apps: 0,
+            boot: Boot::FlashFile,
+        };
+        let mut dut = Qemu::new(&QEMU_RV64_VIRT, Path::new(""), layout);
+        dut.console = Some(console);
+        assert_eq!(dut.receive_until("first", TIMEOUT).unwrap(), "first");
+        assert_eq!(dut.receive_until("second", TIMEOUT).unwrap(), " second");
+        assert!(dut.receive_until("third", TIMEOUT).is_err());
+    }
+
+    const TIMEOUT: Duration = Duration::from_secs(1);
 }
