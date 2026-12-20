@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-mod step;
+mod runner;
+mod steps;
 
 // Test definitions in modules:
 mod hello_world;
 
-pub use step::{Step, TestOutcome, run};
+pub use runner::{TestOutcome, run};
+use steps::Step;
 
 use crate::boards::{BOARDS, Board};
 use std::collections::HashMap;
@@ -53,7 +55,7 @@ pub struct TestCase {
     /// Apps to install.
     pub apps: &'static [App],
     /// Steps of the test, which are executed in order.
-    pub steps: &'static [Step],
+    pub steps: &'static [&'static dyn Step],
 }
 
 impl TestCase {
@@ -103,7 +105,7 @@ pub mod by_id {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOARDS, LazyLock, Requirement, Step, TESTS, TESTS_BY_ID, TestCase};
+    use super::{BOARDS, LazyLock, TESTS_BY_ID, TestCase};
     use crate::boards::qemu_rv64_virt::QEMU_RV64_VIRT;
 
     /// A file in `test_cases/` which is not declared as a module is not
@@ -133,15 +135,6 @@ mod tests {
     #[test]
     fn test_ids_are_unique() {
         LazyLock::force(&TESTS_BY_ID);
-    }
-
-    #[test]
-    fn console_steps_require_uart() {
-        for tc in TESTS {
-            if tc.steps.iter().any(|s| matches!(s, Step::Expect(_))) {
-                assert!(tc.requires.contains(&Requirement::Uart), "{}", tc.id);
-            }
-        }
     }
 
     #[test]

@@ -2,14 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//! Test steps and their execution.
-//!
-//! A test consists of [`Step`]s, which are executed in order. The cost of a
-//! step ([`Step::cost`]) is the longest time it may take on a board when all of
-//! its waits time out. It is computed from the board's [`Timing`].
-//!
-//! Each step is bounded by its own cost, and there is no overall deadline. Time
-//! spent on the host between steps is not accounted for.
+//! Execution of a test's [`Step`](super::steps::Step)s on a board.
 
 use super::{Requirement, TestCase};
 use crate::boards::{Dut, Timing, Uart};
@@ -19,21 +12,6 @@ use serde::Serialize;
 use std::mem;
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-#[derive(Clone, Copy)]
-pub enum Step {
-    /// Wait for the given text on the console.
-    Expect(&'static str),
-}
-
-impl Step {
-    /// Return the longest time this step may take on a board with `timing`.
-    pub fn cost(&self, timing: &Timing) -> Duration {
-        match *self {
-            Step::Expect(_) => timing.expect,
-        }
-    }
-}
 
 /// Return an error if the operation `what`, which started at `start`, took
 /// longer than `bound`.
@@ -85,7 +63,7 @@ pub fn run(dut: &mut dyn Dut, case: &TestCase, kernel: &Path, apps: &[&Path]) ->
         timing,
         boot: timing.boot,
     };
-    match case.steps.iter().try_for_each(|step| ctx.step(step)) {
+    match case.steps.iter().try_for_each(|step| step.run(&mut ctx)) {
         Ok(()) => TestOutcome::Passed,
         Err(e) => TestOutcome::Failed {
             reason: format!("{e:#}"),
@@ -93,7 +71,8 @@ pub fn run(dut: &mut dyn Dut, case: &TestCase, kernel: &Path, apps: &[&Path]) ->
     }
 }
 
-struct Ctx<'a> {
+/// State of a running test, which is passed to [`Step::run`](super::steps::Step::run).
+pub struct Ctx<'a> {
     dut: &'a mut dyn Dut,
     requires: &'static [Requirement],
     timing: &'static Timing,
@@ -103,12 +82,6 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn step(&mut self, step: &Step) -> Result<()> {
-        match *step {
-            Step::Expect(needle) => self.expect(needle).map(drop),
-        }
-    }
-
     fn uart(&mut self) -> Result<&mut dyn Uart> {
         ensure!(
             self.requires.contains(&Requirement::Uart),
@@ -121,7 +94,7 @@ impl Ctx<'_> {
 
     /// Wait for `needle` on the console. This returns the output up to and
     /// including `needle`.
-    fn expect(&mut self, needle: &str) -> Result<String> {
+    pub fn expect(&mut self, needle: &str) -> Result<String> {
         // Only the first wait includes the boot time, matching
         // `TestCase::worst_case`. Taking it resets `self.boot` to zero for
         // all later waits.
@@ -132,11 +105,11 @@ impl Ctx<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::Step::*;
     use super::*;
     use crate::boards::Board;
     use crate::boards::helpers::console_buffer::ConsoleBuffer;
     use crate::boards::qemu_rv64_virt::QEMU_RV64_VIRT;
+    use crate::test_cases::steps::{Expect, Step};
 
     /// Mock board with `output` pending on its console.
     struct Console {
@@ -176,7 +149,7 @@ mod tests {
     fn run_on(
         output: &str,
         requires: &'static [Requirement],
-        steps: &'static [Step],
+        steps: &'static [&'static dyn Step],
     ) -> TestOutcome {
         let case = TestCase {
             id: "test",
@@ -201,14 +174,17 @@ mod tests {
     fn expects_wait_for_their_text() {
         let requires = &[Requirement::Uart];
         assert_eq!(Expect("a").cost(timing()), timing().expect);
-        assert_eq!(run_on("xay", requires, &[Expect("a")]), TestOutcome::Passed);
-        assert_eq!(run_on("b", requires, &[Expect("a")]), failed("no \"a\""));
+        assert_eq!(
+            run_on("xay", requires, &[&Expect("a")]),
+            TestOutcome::Passed
+        );
+        assert_eq!(run_on("b", requires, &[&Expect("a")]), failed("no \"a\""));
     }
 
     #[test]
     fn undeclared_resources_fail() {
         assert_eq!(
-            run_on("a", &[], &[Expect("a")]),
+            run_on("a", &[], &[&Expect("a")]),
             failed("test used the console without requiring `Uart`")
         );
     }
