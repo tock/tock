@@ -334,8 +334,8 @@ mod tests {
     #[test]
     fn selectors_are_cumulative() {
         assert_eq!(
-            select(&["hello_world@hifive1", "hello_world@qemu_rv64_virt"]),
-            ["hello_world@hifive1", "hello_world@qemu_rv64_virt"]
+            select(&["hello_world@hifive1_qemu", "hello_world@qemu_rv64_virt"]),
+            ["hello_world@hifive1_qemu", "hello_world@qemu_rv64_virt"]
         );
         assert_eq!(select(&["hello_world@allboards"]).len(), 2);
         assert_eq!(select(&[]).len(), select(&["alltests@allboards"]).len());

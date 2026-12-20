@@ -8,15 +8,15 @@ use crate::boards::families::qemu::{Boot, Layout, Qemu, TIMING};
 use crate::boards::{BOARDS, Board};
 
 #[linkme::distributed_slice(BOARDS)]
-pub static HIFIVE1: Board = Board {
-    name: "hifive1",
+pub static HIFIVE1_QEMU: Board = Board {
+    name: "hifive1_qemu",
     dir: "boards/hifive1",
     kernel: "target/riscv32imac-unknown-none-elf/release/hifive1.elf",
     libtock_c_targets: &["rv32imac|rv32imac.0x20040080.0x80002800|0x20040080|0x80002800"],
     timing: TIMING,
     open: |tock| {
         Box::new(Qemu::new(
-            &HIFIVE1,
+            &HIFIVE1_QEMU,
             tock,
             Layout {
                 board: "hifive1b",

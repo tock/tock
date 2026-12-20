@@ -6,7 +6,7 @@ pub mod families;
 pub mod helpers;
 
 // Board definitions in modules:
-pub mod hifive1;
+pub mod hifive1_qemu;
 pub mod qemu_rv64_virt;
 
 use crate::test_cases::Requirement;
