@@ -57,6 +57,8 @@ pub struct Board {
     /// Entries can reference variables from libtock-c's `Configuration.mk` as
     /// those get expanded by the call to `make`.
     pub libtock_c_targets: &'static [&'static str],
+    /// Requirements of tests which the board meets.
+    pub meets_requirements: &'static [Requirement],
     /// Upper bounds on the duration of certain board-specific operations.
     pub timing: Timing,
     /// Open the board for running tests, with the Tock repository at the given
@@ -95,13 +97,6 @@ impl Board {
                 names.join(", ")
             )
         })
-    }
-
-    /// Check if the board provides `requirement`.
-    pub fn provides(&self, requirement: Requirement) -> bool {
-        match requirement {
-            Requirement::Uart => true,
-        }
     }
 }
 

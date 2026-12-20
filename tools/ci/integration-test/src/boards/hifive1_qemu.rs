@@ -6,6 +6,7 @@
 
 use crate::boards::families::qemu::{Boot, Layout, Qemu, TIMING};
 use crate::boards::{BOARDS, Board};
+use crate::test_cases::Requirement;
 
 #[linkme::distributed_slice(BOARDS)]
 pub static HIFIVE1_QEMU: Board = Board {
@@ -13,6 +14,7 @@ pub static HIFIVE1_QEMU: Board = Board {
     dir: "boards/hifive1",
     kernel: "target/riscv32imac-unknown-none-elf/release/hifive1.elf",
     libtock_c_targets: &["rv32imac|rv32imac.0x20040080.0x80002800|0x20040080|0x80002800"],
+    meets_requirements: &[Requirement::Uart],
     timing: TIMING,
     open: |tock| {
         Box::new(Qemu::new(

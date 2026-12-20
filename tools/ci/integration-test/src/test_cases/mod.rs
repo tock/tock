@@ -35,7 +35,20 @@ static TESTS_BY_ID: LazyLock<HashMap<&'static str, &'static TestCase>> = LazyLoc
 /// Resource a test requires a board to provide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Requirement {
+    /// The board has a console.
     Uart,
+    /// The kernel has the IPC driver.
+    IpcDriver,
+}
+
+impl Requirement {
+    /// Return a short description of this requirement.
+    pub fn describe(&self) -> &'static str {
+        match self {
+            Requirement::Uart => "console",
+            Requirement::IpcDriver => "IpcDriver",
+        }
+    }
 }
 
 /// App specification.
@@ -77,11 +90,27 @@ impl TestCase {
             .ok_or_else(|| anyhow::anyhow!("unknown test {id:?}"))
     }
 
-    /// Return the boards which provide all requirements of this test.
+    /// Return the boards which can run this test.
     pub fn boards(&self) -> impl Iterator<Item = &'static Board> + '_ {
         BOARDS
             .iter()
-            .filter(|board| self.requires.iter().all(|r| board.provides(*r)))
+            .filter(|board| self.why_not_on(board).is_none())
+    }
+
+    /// Return why `board` cannot run this test, or `None` if it can.
+    pub fn why_not_on(&self, board: &Board) -> Option<String> {
+        let mut missing: Vec<&str> = self
+            .requires
+            .iter()
+            .filter(|r| !board.meets_requirements.contains(r))
+            .map(Requirement::describe)
+            .collect();
+        if !missing.is_empty() {
+            missing.sort();
+            missing.dedup();
+            return Some(format!("{board} does not provide {}", missing.join(", ")));
+        }
+        None
     }
 
     /// Return the longest time the test may take on `board`. This includes

@@ -4,7 +4,7 @@
 
 use crate::boards::Board;
 use crate::test_cases::{App, TESTS, TestCase};
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
 use log::info;
 use serde::{Deserialize, Serialize};
@@ -198,10 +198,7 @@ impl Plan {
     /// Filter tests and artifacts by `selection`.
     pub fn select(mut self, selection: &Selection) -> Result<Plan> {
         for selector in &selection.tests {
-            ensure!(
-                self.tests.iter().any(|t| selector.matches(t.test, t.board)),
-                "--test {selector} matches no planned test"
-            );
+            self.check_matches(selector)?;
         }
         self.tests.retain(|t| selection.matches(t.test, t.board));
 
@@ -212,6 +209,22 @@ impl Plan {
             .collect();
         self.artifacts.retain(|label, _| used.contains(label));
         Ok(self)
+    }
+
+    /// Check that `selector` matches a planned test. Otherwise, return an error
+    /// which explains why the selected tests cannot run.
+    fn check_matches(&self, selector: &Selector) -> Result<()> {
+        if self.tests.iter().any(|t| selector.matches(t.test, t.board)) {
+            return Ok(());
+        }
+
+        match (selector.test, selector.board) {
+            (Some(test), Some(board)) => match test.why_not_on(board) {
+                Some(reason) => bail!("--test {selector} cannot run: {reason}"),
+                None => bail!("--test {selector} is not in the plan"),
+            },
+            _ => bail!("--test {selector} matches no planned test"),
+        }
     }
 
     /// Return a human-readable summary of the plan.
