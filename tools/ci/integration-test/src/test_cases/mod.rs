@@ -6,8 +6,14 @@ mod runner;
 mod steps;
 
 // Test definitions in modules:
+mod hello_loop;
 mod hello_world;
+mod ipc_rot13;
 mod lua_hello;
+mod malloc_test01;
+mod malloc_test02;
+mod printf_long;
+mod stack_size_test01;
 mod stack_size_test02;
 
 pub use runner::{TestOutcome, run};
@@ -193,8 +199,14 @@ mod tests {
 
     #[test]
     fn boards_follow_from_requirements() {
-        let hello = TestCase::from_id("hello_world").unwrap();
-        assert_eq!(hello.boards().count(), BOARDS.len());
+        let boards = |id: &str| -> Vec<&str> {
+            let tc = TestCase::from_id(id).unwrap();
+            let mut names: Vec<&str> = tc.boards().map(|b| b.name).collect();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(boards("hello_world").len(), BOARDS.len());
+        assert_eq!(boards("ipc_rot13"), ["qemu_rv64_virt"]);
     }
 
     #[test]

@@ -503,6 +503,8 @@ mod tests {
             };
             Plan::compute(&selection).err().unwrap().to_string()
         };
+        let missing = error("ipc_rot13@hifive1_qemu");
+        assert!(missing.contains("does not provide IpcDriver"), "{missing}");
         let limited = error("stack_size_test02@hifive1_qemu");
         assert!(limited.contains("does not support the test"), "{limited}");
     }
