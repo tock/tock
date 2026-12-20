@@ -120,6 +120,7 @@ fn summary(reports: &[TestReport]) -> String {
             TestOutcome::Passed => ("PASSED", ""),
             TestOutcome::Failed { reason } => ("FAILED", reason.as_str()),
             TestOutcome::InfraFailed { reason } => ("INFRA FAILED", reason.as_str()),
+            TestOutcome::KnownBroken { reason } => ("KNOWN BROKEN", reason.as_str()),
         };
 
         out += &format!("{status:<12}  {}\n", report.id);
@@ -169,13 +170,23 @@ fn run_tests(plan: &Plan, artifacts: &Path, tock: &Path, log_dir: &Path) -> Vec<
             write_log(log_dir, &id, uart.transcript());
         }
         if let Err(e) = dut.reset() {
-            warn!("failed to reset {}: {e}", planned.board);
+            warn!("failed to reset {}: {e:#}", planned.board);
         }
         match &outcome {
             TestOutcome::Passed => info!("  PASSED"),
             TestOutcome::Failed { reason } => info!("  FAILED: {reason}"),
             TestOutcome::InfraFailed { reason } => info!("  FAILED (infrastructure): {reason}"),
+            TestOutcome::KnownBroken { reason } => info!("  KNOWN BROKEN: {reason}"),
         }
+        reports.push(TestReport { id, outcome });
+    }
+
+    for broken in &plan.known_broken {
+        let id = broken.id();
+        info!("=== {id} ===");
+        info!("  KNOWN BROKEN: {}", broken.reason);
+        let reason = broken.reason.clone();
+        let outcome = TestOutcome::KnownBroken { reason };
         reports.push(TestReport { id, outcome });
     }
 

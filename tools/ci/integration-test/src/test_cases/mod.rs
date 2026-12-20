@@ -7,6 +7,7 @@ mod steps;
 
 // Test definitions in modules:
 mod hello_world;
+mod lua_hello;
 mod stack_size_test02;
 
 pub use runner::{TestOutcome, run};
@@ -76,6 +77,20 @@ pub struct TestCase {
     /// Apps which are only built but not installed (e.g., to test dynamic app
     /// loading). Tests get their TABs from `Ctx::tab`.
     pub build_only_apps: &'static [App],
+    /// Boards on which the test is known to fail (e.g., because of a kernel bug
+    /// which is yet to be fixed), along with a reason.
+    ///
+    /// Test selections with wildcards leave these tests out; `run` reports them
+    /// as known broken. These tests can still be run explicitly by selecting
+    /// them using a fully-qualified test+board selector (`<test>@<board>`).
+    /// This can be used to, e.g., test whether a fix works.
+    ///
+    /// This should only be used for bugs. If a board can't run a test for some
+    /// other reason (e.g., not enough flash / RAM, missing hardware, etc.) this
+    /// should be reflected either in a missing requirement that isn't satisfied
+    /// by the board, or using the board's
+    /// [`check_test_unsupported`](Board::check_test_unsupported).
+    pub known_broken: &'static [(&'static Board, &'static str)],
     /// Steps of the test, which are executed in order.
     pub steps: &'static [&'static dyn Step],
 }
@@ -92,6 +107,8 @@ impl TestCase {
     }
 
     /// Return the boards which can run this test.
+    ///
+    /// This includes the boards on which the test is known to be broken.
     pub fn boards(&self) -> impl Iterator<Item = &'static Board> + '_ {
         BOARDS
             .iter()
@@ -123,6 +140,14 @@ impl TestCase {
         let steps: std::time::Duration = self.steps.iter().map(|s| s.cost(timing)).sum();
         timing.flash + timing.boot + steps
     }
+
+    /// Return the reason this test is known to be broken on `board`, if it is.
+    pub fn known_broken_reason(&self, board: &Board) -> Option<&'static str> {
+        self.known_broken
+            .iter()
+            .find(|(b, _)| *b == board)
+            .map(|(_, reason)| *reason)
+    }
 }
 
 /// Serialization of a `&'static TestCase` as its [`id`](TestCase::id), for use
@@ -145,7 +170,7 @@ pub mod by_id {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOARDS, LazyLock, TESTS_BY_ID, TestCase};
+    use super::{BOARDS, LazyLock, TESTS, TESTS_BY_ID, TestCase};
     use crate::boards::qemu_rv64_virt::QEMU_RV64_VIRT;
 
     /// A file in `test_cases/` which is not declared as a module is not
@@ -175,6 +200,15 @@ mod tests {
     #[test]
     fn test_ids_are_unique() {
         LazyLock::force(&TESTS_BY_ID);
+    }
+
+    #[test]
+    fn known_broken_boards_are_boards_of_the_test() {
+        for tc in TESTS {
+            for (board, _) in tc.known_broken {
+                assert!(tc.boards().any(|b| b == *board), "{}", tc.id);
+            }
+        }
     }
 
     #[test]

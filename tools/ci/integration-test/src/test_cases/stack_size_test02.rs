@@ -11,6 +11,7 @@ static TEST: TestCase = TestCase {
     requires: &[Requirement::Uart],
     apps: &[App::LibtockCExample("tests/stack_size_test02")],
     build_only_apps: &[],
+    known_broken: &[],
     steps: &[
         &Expect("Stack Test App"),
         &Expect("Current stack pointer: 0x"),

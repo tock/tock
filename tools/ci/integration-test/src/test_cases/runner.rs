@@ -38,6 +38,11 @@ pub enum TestOutcome {
     InfraFailed {
         reason: String,
     },
+    /// The test is known to be broken on the board for `reason` (see
+    /// [`TestCase::known_broken`]), so it did not run.
+    KnownBroken {
+        reason: String,
+    },
 }
 
 impl TestOutcome {
@@ -45,7 +50,7 @@ impl TestOutcome {
     pub fn failed(&self) -> bool {
         match self {
             TestOutcome::Failed { .. } | TestOutcome::InfraFailed { .. } => true,
-            TestOutcome::Passed => false,
+            TestOutcome::Passed | TestOutcome::KnownBroken { .. } => false,
         }
     }
 }
@@ -198,6 +203,7 @@ mod tests {
             requires,
             apps: &[],
             build_only_apps: &[],
+            known_broken: &[],
             steps,
         };
         let mut console = Console {

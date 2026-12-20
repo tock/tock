@@ -11,5 +11,6 @@ static TEST: TestCase = TestCase {
     requires: &[Requirement::Uart],
     apps: &[App::LibtockCExample("c_hello")],
     build_only_apps: &[],
+    known_broken: &[],
     steps: &[&Expect("Hello World!")],
 };
