@@ -121,7 +121,7 @@ impl std::fmt::Display for Board {
 ///
 /// Module for use with `#[serde(with = ...)]` to serialize a Board to its name,
 /// and to deserialize a name of a board by trying to find a match in
-/// [`BOARDS`](super::BOARDS).
+/// [`BOARDS`].
 pub mod by_name {
     use super::Board;
     use serde::{Deserialize, Deserializer, Serializer};
