@@ -288,12 +288,12 @@ pub fn set_sleepdeep(_cap: &dyn capabilities::CpuStateControlCapability) {
     // - INPUTS: This does not use the existing value of any registers.
     // - OUTPUTS: This does not write any registers.
     // - Options set:
-    //   - nomem: We do not read or write memory.
     //   - nostack: This does not use the stack.
     //   - preserves_flags: This does not change flags.
     // - Options not set:
+    //   - nomem: omitted so the barrier orders compiler memory accesses
     //   - pure: not required
-    //   - readonly: implied by nomem
+    //   - readonly: not set
     //   - noreturn: we do fall-through
     //   - att_syntax: not on arm
     //   - raw: not required
@@ -303,7 +303,7 @@ pub fn set_sleepdeep(_cap: &dyn capabilities::CpuStateControlCapability) {
     dsb                 // Data Synchronization Barrier
     isb                 // Instruction Synchronization Barrier
             ",
-            options(nomem, nostack, preserves_flags)
+            options(nostack, preserves_flags)
         );
     }
 }
@@ -351,12 +351,12 @@ pub unsafe fn disable_fpca() {
     // - INPUTS: This does not use the existing value of any registers.
     // - OUTPUTS: This does not write any registers.
     // - Options set:
-    //   - nomem: We do not read or write memory.
     //   - nostack: This does not use the stack.
     //   - preserves_flags: This does not change flags.
     // - Options not set:
+    //   - nomem: omitted so the barrier orders compiler memory accesses
     //   - pure: not required
-    //   - readonly: implied by nomem
+    //   - readonly: not set
     //   - noreturn: we do fall-through
     //   - att_syntax: not on arm
     //   - raw: not required
@@ -366,7 +366,7 @@ pub unsafe fn disable_fpca() {
     dsb                 // Data Synchronization Barrier
     isb                 // Instruction Synchronization Barrier
             ",
-            options(nomem, nostack, preserves_flags)
+            options(nostack, preserves_flags)
         );
     }
 
