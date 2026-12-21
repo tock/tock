@@ -71,17 +71,17 @@ where
     // - INPUTS: This does not use the existing value of any registers.
     // - OUTPUTS: This does not write any registers.
     // - Options set:
-    //   - nomem: We do not read or write memory.
     //   - nostack: This does not use the stack.
     //   - preserves_flags: This does not change flags.
     // - Options not set:
+    //   - nomem: omitted so this acts as a compiler memory barrier
     //   - pure: not required
-    //   - readonly: implied by nomem
+    //   - readonly: not set
     //   - noreturn: we do fall-through
     //   - att_syntax: not on arm
     //   - raw: not required
     unsafe {
-        asm!("cpsid i", options(nomem, nostack, preserves_flags));
+        asm!("cpsid i", options(nostack, preserves_flags));
     }
 
     let res = f();
@@ -93,17 +93,17 @@ where
     // - INPUTS: This does not use the existing value of any registers.
     // - OUTPUTS: This does not write any registers.
     // - Options set:
-    //   - nomem: We do not read or write memory.
     //   - nostack: This does not use the stack.
     //   - preserves_flags: This does not change flags.
     // - Options not set:
+    //   - nomem: omitted so this acts as a compiler memory barrier
     //   - pure: not required
-    //   - readonly: implied by nomem
+    //   - readonly: not set
     //   - noreturn: we do fall-through
     //   - att_syntax: not on arm
     //   - raw: not required
     unsafe {
-        asm!("cpsie i", options(nomem, nostack, preserves_flags));
+        asm!("cpsie i", options(nostack, preserves_flags));
     }
     res
 }
