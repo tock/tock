@@ -47,7 +47,7 @@ pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
     CortexM4::SVC_HANDLER,        // SVCall
     unhandled_interrupt,          // Reserved for Debug
     unhandled_interrupt,          // Reserved
-    unhandled_interrupt,          // PendSv
+    CortexM4::PENDSV_HANDLER,     // PendSv
     CortexM4::SYSTICK_HANDLER,    // SysTick
 ];
 
