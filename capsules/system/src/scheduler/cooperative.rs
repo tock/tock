@@ -19,7 +19,7 @@ use kernel::collections::list::{List, ListLink, ListNode};
 use kernel::platform::chip::Chip;
 use kernel::process::ProcessSlot;
 use kernel::process::StoppedExecutingReason;
-use kernel::scheduler::{Scheduler, SchedulingDecision};
+use kernel::scheduler::{Scheduler, SchedulingDecision, Timeslice};
 
 /// A node in the linked list the scheduler uses to track processes
 pub struct CoopProcessNode<'a> {
@@ -76,7 +76,7 @@ impl<C: Chip> Scheduler<C> for CooperativeSched<'_> {
                 Some(proc) => {
                     if proc.ready() {
                         let next = proc.processid();
-                        return SchedulingDecision::RunProcess((next, None));
+                        return SchedulingDecision::RunProcess(next, Timeslice::Cooperative);
                     }
                     self.processes.push_tail(self.processes.pop_head().unwrap());
                 }

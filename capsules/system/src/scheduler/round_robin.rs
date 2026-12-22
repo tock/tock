@@ -19,13 +19,12 @@
 //! interrupted.
 
 use core::cell::Cell;
-use core::num::NonZeroU32;
 
 use kernel::collections::list::{List, ListLink, ListNode};
 use kernel::platform::chip::Chip;
 use kernel::process::ProcessSlot;
 use kernel::process::StoppedExecutingReason;
-use kernel::scheduler::{Scheduler, SchedulingDecision};
+use kernel::scheduler::{Scheduler, SchedulingDecision, Timeslice};
 
 /// A node in the linked list the scheduler uses to track processes
 /// Each node holds a pointer to a slot in the processes array
@@ -121,10 +120,8 @@ impl<C: Chip> Scheduler<C> for RoundRobinSched<'_> {
             self.time_remaining.set(self.timeslice_length);
             self.timeslice_length
         };
-        // Why should this panic?
-        let non_zero_timeslice = NonZeroU32::new(timeslice).unwrap();
 
-        SchedulingDecision::RunProcess((next, Some(non_zero_timeslice)))
+        SchedulingDecision::RunProcess(next, Timeslice::Preemptive(timeslice))
     }
 
     fn result(&self, result: StoppedExecutingReason, execution_time_us: Option<u32>) {

@@ -28,7 +28,7 @@ use crate::platform::scheduler_timer::SchedulerTimer;
 use crate::platform::watchdog::WatchDog;
 use crate::process::ProcessSlot;
 use crate::process::{self, ProcessId, Task};
-use crate::scheduler::{Scheduler, SchedulingDecision};
+use crate::scheduler::{Scheduler, SchedulingDecision, Timeslice};
 use crate::syscall::SyscallDriver;
 use crate::syscall::{ContextSwitchReason, SyscallReturn};
 use crate::syscall::{Syscall, YieldVariant};
@@ -395,10 +395,10 @@ impl Kernel {
             false => {
                 // No kernel work ready, so ask scheduler for a process.
                 match scheduler.next() {
-                    SchedulingDecision::RunProcess((processid, timeslice_us)) => {
+                    SchedulingDecision::RunProcess(processid, timeslice) => {
                         self.process_map_or((), processid, |process| {
                             let (reason, time_executed) =
-                                self.do_process(resources, chip, process, ipc, timeslice_us);
+                                self.do_process(resources, chip, process, ipc, timeslice);
                             scheduler.result(reason, time_executed);
                         });
                     }
@@ -469,11 +469,12 @@ impl Kernel {
     /// (either a bottom half interrupt handler or dynamic deferred call), or to
     /// continue executing the userspace process until it reaches one of the
     /// aforementioned stopping conditions. Some schedulers may not require a
-    /// scheduler timer; passing `None` for the timeslice will use a null
+    /// scheduler timer; passing `Timeslice::Cooperative` will use a null
     /// scheduler timer even if the chip provides a real scheduler timer.
-    /// Schedulers can pass a timeslice (in us) of their choice, though if the
-    /// passed timeslice is smaller than `MIN_QUANTA_THRESHOLD_US` the process
-    /// will not execute, and this function will return immediately.
+    /// Schedulers can pass a preemptive timeslice (in us) of their choice,
+    /// though if it is not longer than `MIN_QUANTA_THRESHOLD_US` (including
+    /// zero) the process will not execute, and this function will immediately
+    /// return `TimesliceExpired`.
     ///
     /// This function returns a tuple indicating the reason the reason this
     /// function has returned to the scheduler, and the amount of time the
@@ -487,15 +488,24 @@ impl Kernel {
         chip: &C,
         process: &dyn process::Process,
         ipc: Option<&crate::ipc::IPC<NUM_PROCS>>,
-        timeslice_us: Option<NonZeroU32>,
+        timeslice: Timeslice,
     ) -> (process::StoppedExecutingReason, Option<u32>) {
         // We must use a dummy scheduler timer if the process should be executed
         // without any timeslice restrictions. Note, a chip may not provide a
         // real scheduler timer implementation even if a timeslice is requested.
-        let scheduler_timer: &dyn SchedulerTimer = if timeslice_us.is_none() {
-            &() // dummy timer, no preemption
-        } else {
-            resources.scheduler_timer()
+        let (scheduler_timer, timeslice_us): (&dyn SchedulerTimer, _) = match timeslice {
+            Timeslice::Cooperative => (&(), None), // dummy timer, no preemption
+            Timeslice::Preemptive(us) => match NonZeroU32::new(us) {
+                Some(us) if us.get() > MIN_QUANTA_THRESHOLD_US => {
+                    (resources.scheduler_timer(), Some(us))
+                }
+                _ => {
+                    // Too short to run the process, treat the timeslice as
+                    // exhausted.
+                    process.debug_timeslice_expired();
+                    return (process::StoppedExecutingReason::TimesliceExpired, Some(us));
+                }
+            },
         };
 
         // Clear the scheduler timer and then start the counter. This starts the
@@ -750,7 +760,9 @@ impl Kernel {
                 timeslice.get()
             } else {
                 match scheduler_timer.get_remaining_us() {
-                    Some(remaining) => timeslice.get() - remaining.get(),
+                    // The dummy `()` timer may report more time remaining than
+                    // was requested.
+                    Some(remaining) => timeslice.get().saturating_sub(remaining.get()),
                     None => timeslice.get(), // used whole timeslice
                 }
             }
