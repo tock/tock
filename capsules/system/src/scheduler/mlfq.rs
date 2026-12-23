@@ -22,14 +22,13 @@
 //!   topmost queue.
 
 use core::cell::Cell;
-use core::num::NonZeroU32;
 
 use kernel::collections::list::{List, ListLink, ListNode};
 use kernel::hil::time::{self, ConvertTicks, Ticks};
 use kernel::platform::chip::Chip;
 use kernel::process::ProcessSlot;
 use kernel::process::StoppedExecutingReason;
-use kernel::scheduler::{Scheduler, SchedulingDecision};
+use kernel::scheduler::{Scheduler, SchedulingDecision, Timeslice};
 
 #[derive(Default)]
 struct MfProcState {
@@ -94,7 +93,12 @@ impl<'a, A: 'static + time::Alarm<'static>> MLFQSched<'a, A> {
 
     fn redeem_all_procs(&self) {
         for queue in self.processes.iter().skip(1) {
-            if let Some(proc) = queue.pop_head() {
+            while let Some(proc) = queue.pop_head() {
+                // `us_used_this_queue` counts against the current queue's
+                // timeslice, so reset it when changing queues. Otherwise,
+                // `next()` could underflow when subtracting it from the topmost
+                // queue's shorter timeslice.
+                proc.state.us_used_this_queue.set(0);
                 self.processes[0].push_tail(proc)
             }
         }
@@ -148,12 +152,14 @@ impl<A: 'static + time::Alarm<'static>, C: Chip> Scheduler<C> for MLFQSched<'_, 
             return SchedulingDecision::TrySleep;
         }
         let node_ref = node_ref_opt.unwrap();
-        // Schedule for (timeslice - runtime) us
+        // Schedule for (timeslice - runtime) us. If this is zero, the kernel
+        // reports `TimesliceExpired` without running the process, and
+        // `result()` moves it down one queue.
         let timeslice = self.get_timeslice_us(queue_idx) - node_ref.state.us_used_this_queue.get();
         let next = node_ref.proc.get().unwrap().processid();
         self.last_queue_idx.set(queue_idx);
 
-        SchedulingDecision::RunProcess((next, NonZeroU32::new(timeslice)))
+        SchedulingDecision::RunProcess(next, Timeslice::Preemptive(timeslice))
     }
 
     fn result(&self, result: StoppedExecutingReason, execution_time_us: Option<u32>) {
