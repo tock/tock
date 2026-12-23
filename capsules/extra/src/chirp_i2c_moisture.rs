@@ -91,6 +91,8 @@ impl<'a, I: I2CDevice<'a>> MoistureDriver<'a> for ChirpI2cMoisture<'a, I> {
             self.state.set(DeviceState::StartMoisture);
             if let Err((e, buf)) = self.i2c.write_read(buffer, 1, 2) {
                 self.buffer.replace(buf);
+                self.op.set(Operation::None);
+                self.state.set(DeviceState::Normal);
                 return Err(e.into());
             }
 
@@ -108,6 +110,7 @@ impl<'a, I: I2CDevice<'a>> I2CClient for ChirpI2cMoisture<'a, I> {
                 Operation::None => (),
                 Operation::Moisture => {
                     self.op.set(Operation::None);
+                    self.state.set(DeviceState::Normal);
 
                     self.moisture_client
                         .map(|client| client.callback(Err(i2c_err.into())));
@@ -126,6 +129,7 @@ impl<'a, I: I2CDevice<'a>> I2CClient for ChirpI2cMoisture<'a, I> {
                     if let Err((e, buf)) = self.i2c.write_read(buffer, 1, 2) {
                         self.buffer.replace(buf);
                         self.op.set(Operation::None);
+                        self.state.set(DeviceState::Normal);
 
                         self.moisture_client
                             .map(|client| client.callback(Err(e.into())));
