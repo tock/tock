@@ -2,10 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # Copyright Tock Contributors 2026.
 
-# This workflow runs the qemu-virt-ci-runner, which builds qemu_rv64_virt and
-# qemu_rv32_virt Tock kernels, installs libtock-c apps via tockloader, runs
-# each board inside qemu-system-riscv{64,32}, and verifies serial output and
-# screen state.
+# This workflow runs the tests of the QEMU boards with the integration test
+# harness in tools/ci/integration-test.
 
 name: qemu-virt-ci
 env:
@@ -48,7 +46,6 @@ jobs:
             wget \
             file \
             unzip \
-            xvfb \
 
       - name: Install Rust
         run: |
@@ -61,10 +58,12 @@ jobs:
       - name: Install elf2tab
         run: cargo install elf2tab
 
+      # Install tockloader from a branch until a release supports the flash
+      # files of the QEMU MPS2 boards.
       - name: Install tockloader
         shell: bash
         run: |
-          pipx install tockloader
+          pipx install git+https://github.com/tock/tockloader@dev/mps2-flash-file
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Checkout libtock-c
@@ -73,48 +72,19 @@ jobs:
           repository: tock/libtock-c
           path: libtock-c
 
-      - name: Build the qemu_rv64_virt-test-ci kernel
-        shell: bash
-        run: |
-          pushd boards/configurations/qemu_rv64_virt/qemu_rv64_virt-test-ci
-          make
-          make init
-          make install
-          popd
-
-      - name: Start virtual framebuffer
-        run: |
-          Xvfb :99 -screen 0 1024x768x24 &
-          echo "DISPLAY=:99" >> $GITHUB_ENV
-
-      - name: Run qemu_rv64_virt-test-ci CI tests
+      - name: Run the QEMU board tests
         shell: bash
         # libtock-c is checked out inside the tock workspace in CI (GitHub
         # Actions requires checkouts to be under the workspace root).
-        # ../../../libtock-c is relative to tools/ci/qemu-virt-ci-runner/,
-        # which is the working directory when cargo run executes.
-        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board qemu_rv64_virt --libtock-c ../../../libtock-c"
+        run: |
+          make ci-job-qemu-virt QEMU_VIRT_ARGS="--libtock-c libtock-c" \
+            QEMU_VIRT_OUT="${{ runner.temp }}/qemu-virt-out"
 
-      - name: Run hifive1 QEMU CI tests
-        shell: bash
-        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board hifive1 --libtock-c ../../../libtock-c"
-
-      - name: Run qemu-virt CI tests (rv32)
-        shell: bash
-        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board qemu_rv32_virt --libtock-c ../../../libtock-c"
-
-      - name: Run an385 QEMU CI tests
-        shell: bash
-        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board an385 --libtock-c ../../../libtock-c"
-
-      - name: Run an386 QEMU CI tests
-        shell: bash
-        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board an386 --libtock-c ../../../libtock-c"
-
-      - name: Run earlgrey_cw310 QEMU CI tests
-        shell: bash
-        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board earlgrey_cw310 --libtock-c ../../../libtock-c"
-
-      - name: Run an386 AppLoader QEMU CI tests
-        shell: bash
-        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board an386_appload --libtock-c ../../../libtock-c"
+      # Upload the console logs and screens, such that failures can be
+      # inspected and the hashes of new screens recorded.
+      - name: Upload the test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qemu-virt-logs
+          path: ${{ runner.temp }}/qemu-virt-out/logs

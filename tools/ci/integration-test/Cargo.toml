@@ -11,7 +11,6 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
-comfy-table = { version = "8.0.1", default-features = false }
 env_logger = { version = "0.11.11", default-features = false, features = ["auto-color"] }
 fs-err = "3.3.2"
 humantime = "2"
@@ -22,3 +21,5 @@ sha2 = { version = "0.10", default-features = false }
 tempfile = { version = "3", default-features = false }
 nix = { version = "0.31", features = ["signal"] }
 linkme = "0.3"
+rzsz = "0.1.8"
+tar = { version = "0.4", default-features = false }

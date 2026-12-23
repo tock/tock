@@ -47,13 +47,16 @@ install: $(TOCK_ROOT_DIRECTORY)target/$(TARGET)/release/$(PLATFORM).bin
 
 qemu_rv32_virt.bin: install
 
+# Flash image to boot. Overridden by the CI integration test harness.
+FLASH_FILE ?= qemu_rv32_virt.bin
+
 # Run the kernel inside a qemu-riscv32-system "virt" machine type simulation
 .PHONY: run
-run: qemu_rv32_virt.bin | $(PFLASH_IMAGE)
+run: $(FLASH_FILE) | $(PFLASH_IMAGE)
 	@echo
 	@echo -e "Running $$($(QEMU_CMD) --version | head -n1)"\
 	  "(tested: $(WORKING_QEMU_VERSIONS); known broken: $(BROKEN_QEMU_VERSIONS)) with\n"\
-          " - kernel $(TOCK_ROOT_DIRECTORY)target/$(TARGET)/release/$(PLATFORM).elf"
+          " - flash image $(FLASH_FILE)"
 	@echo "To exit type C-a x"
 	@echo
-	$(QEMU_BASE_CMDLINE) -bios '$<'
+	$(QEMU_BASE_CMDLINE) -bios '$(FLASH_FILE)'

@@ -6,11 +6,17 @@ pub mod families;
 pub mod helpers;
 
 // Board definitions in modules:
-pub mod hifive1;
+pub mod an385_qemu;
+pub mod an386_appload_qemu;
+pub mod an386_qemu;
+pub mod earlgrey_cw310_qemu;
+pub mod hifive1_qemu;
+pub mod qemu_rv32_virt;
 pub mod qemu_rv64_virt;
 
-use crate::test_cases::Requirement;
-use anyhow::{Result, anyhow};
+use crate::test_cases::{Requirement, TestCase};
+use anyhow::{Result, anyhow, bail};
+use std::any::Any;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -57,6 +63,18 @@ pub struct Board {
     /// Entries can reference variables from libtock-c's `Configuration.mk` as
     /// those get expanded by the call to `make`.
     pub libtock_c_targets: &'static [&'static str],
+    /// Requirements of tests which the board meets.
+    pub meets_requirements: &'static [Requirement],
+    /// Check if a test is unsupported on the board, although the board provides
+    /// all of its requirements.
+    ///
+    /// Returns `Ok(())` if the test is supported, or the reason it is not as an
+    /// error.
+    ///
+    /// This is for limits of the board other than missing requirements, such as
+    /// the number of apps its kernel can load. Most boards support every test,
+    /// with `|_| Ok(())`.
+    pub check_test_unsupported: fn(&TestCase) -> Result<(), String>,
     /// Upper bounds on the duration of certain board-specific operations.
     pub timing: Timing,
     /// Open the board for running tests, with the Tock repository at the given
@@ -96,13 +114,6 @@ impl Board {
             )
         })
     }
-
-    /// Check if the board provides `requirement`.
-    pub fn provides(&self, requirement: Requirement) -> bool {
-        match requirement {
-            Requirement::Uart => true,
-        }
-    }
 }
 
 impl PartialEq for Board {
@@ -121,7 +132,7 @@ impl std::fmt::Display for Board {
 ///
 /// Module for use with `#[serde(with = ...)]` to serialize a Board to its name,
 /// and to deserialize a name of a board by trying to find a match in
-/// [`BOARDS`](super::BOARDS).
+/// [`BOARDS`].
 pub mod by_name {
     use super::Board;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -141,14 +152,31 @@ pub mod by_name {
 
 /// Console of a board.
 ///
-/// Implementations provide [`Uart::receive_until`]. Callers use
-/// [`Uart::wait_for`].
+/// Implementations provide [`Uart::send`] and [`Uart::receive_until`]. Callers
+/// use [`Uart::write_slowly`] and [`Uart::wait_for`].
 pub trait Uart {
+    /// Send `bytes` on the console.
+    fn send(&mut self, bytes: &[u8]) -> Result<()>;
+
     /// Wait up to `timeout` for `needle` on the console. This returns the
     /// output up to and including `needle`.
     fn receive_until(&mut self, needle: &str, timeout: Duration) -> Result<String>;
+
     /// Return all output received since the console was opened.
     fn transcript(&mut self) -> &[u8];
+
+    /// Send `bytes` one at a time, with `delay` after each byte.
+    ///
+    /// Consoles may drop input which arrives faster than they process it. This
+    /// logs the sent text once.
+    fn write_slowly(&mut self, bytes: &[u8], delay: Duration) -> Result<()> {
+        log::info!("  typing {:?}", String::from_utf8_lossy(bytes));
+        for byte in bytes {
+            self.send(std::slice::from_ref(byte))?;
+            std::thread::sleep(delay);
+        }
+        Ok(())
+    }
 
     /// Wait up to `timeout` for `needle` on the console. This behaves like
     /// [`Uart::receive_until`], and additionally logs the wait and the received
@@ -169,21 +197,73 @@ pub trait Uart {
 ///
 /// It holds the state of this device, such as connections to an emulator or to
 /// the device's console.
-pub trait Dut {
+pub trait Dut: Any {
     /// Return the board this device is an instance of.
     fn board(&self) -> &'static Board;
+
     /// Write `kernel` and `apps` to the device and start them.
     fn flash(&mut self, kernel: &Path, apps: &[&Path]) -> Result<()>;
+
     /// Stop the software running on the device. A subsequent [`Dut::flash`]
     /// starts it again.
     fn reset(&mut self) -> Result<()>;
+
     /// Return the device's console, or `None` if the device has no console.
     fn uart(&mut self) -> Option<&mut dyn Uart>;
+
+    /// Capture the device's screen as a PPM image.
+    ///
+    /// The default implementation returns an error, for devices without a
+    /// screen or that do not support screen capture.
+    fn screen_capture(&mut self) -> Result<Vec<u8>> {
+        bail!(
+            "{} has no screen or does not support screen capture",
+            self.board()
+        )
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BOARDS, BOARDS_BY_NAME, LazyLock, by_name};
+    use super::{BOARDS, BOARDS_BY_NAME, Board, LazyLock, by_name};
+
+    /// Return the words of the Makefile variable `name`, which may continue
+    /// over several lines.
+    fn makefile_list(makefile: &str, name: &str) -> Vec<String> {
+        let start = format!("{name} :=");
+        let mut lines = makefile.lines().skip_while(|l| !l.starts_with(&start));
+        let mut words = Vec::new();
+        let mut line = lines.next().map(|l| &l[start.len()..]);
+        while let Some(l) = line {
+            let continued = l.trim_end().ends_with('\\');
+            words.extend(
+                l.trim_end()
+                    .trim_end_matches('\\')
+                    .split_whitespace()
+                    .map(String::from),
+            );
+            line = if continued { lines.next() } else { None };
+        }
+        words
+    }
+
+    /// CI tests the boards which the Makefile lists, so a board missing there
+    /// would silently go untested.
+    #[test]
+    fn ci_tests_every_board() {
+        let makefile = include_str!("../../../../../Makefile");
+        let ci_boards = makefile_list(makefile, "QEMU_VIRT_BOARDS");
+        for board in BOARDS {
+            assert!(
+                ci_boards.iter().any(|b| b == board.name),
+                "{board} is not in QEMU_VIRT_BOARDS of the Makefile, so CI does \
+                 not test it"
+            );
+        }
+        for name in &ci_boards {
+            assert!(Board::from_name(name).is_ok(), "{name}");
+        }
+    }
 
     #[test]
     fn board_names_are_unique() {

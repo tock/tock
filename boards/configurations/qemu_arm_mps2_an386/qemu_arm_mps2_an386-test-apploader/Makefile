@@ -19,7 +19,7 @@ APP_ADDRESS := 0x00040000
 # the "prog" region rather than at the start of flash. Covered by the
 # top-level `*.bin` .gitignore rule.
 LOCAL_BOARD     := mps2_an386_test_invs
-LOCAL_BOARD_BIN := $(LOCAL_BOARD)_apps.bin
+LOCAL_BOARD_BIN ?= $(LOCAL_BOARD)_apps.bin
 TOCKLOADER_ARCH := cortex-m4
 
 # Peripherals attached by default:
@@ -54,13 +54,16 @@ init:
 	  --flash-address $(APP_ADDRESS) \
 	  --app-address $(APP_ADDRESS)
 
+# Kernel to run. Overridden by the CI integration test harness.
+KERNEL ?= $(TOCK_ROOT_DIRECTORY)target/$(TARGET)/release/$(PLATFORM).bin
+
 .PHONY: run
-run: $(TOCK_ROOT_DIRECTORY)target/$(TARGET)/release/$(PLATFORM).bin
+run: $(KERNEL)
 	@echo
 	@echo -e "Running $$($(QEMU_CMD) --version | head -n1) with\n"\
-	  " - kernel $<\n"\
+	  " - kernel $(KERNEL)\n"\
 	  " - apps $(LOCAL_BOARD_BIN)"
 	@echo "To exit type C-a x"
 	@echo
-	$(QEMU_BASE_CMDLINE) -kernel $< \
+	$(QEMU_BASE_CMDLINE) -kernel $(KERNEL) \
 	  -device loader,file=$(LOCAL_BOARD_BIN),addr=$(APP_ADDRESS)

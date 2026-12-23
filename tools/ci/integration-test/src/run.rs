@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-use crate::plan::{Plan, Selection};
+use crate::plan::{BuildSpec, Plan, Selection};
 use crate::prebuild::{self, BuildArgs};
-use crate::test_cases::TestOutcome;
+use crate::test_cases::{App, TestOutcome};
 use anyhow::{Result, bail, ensure};
 use fs_err as fs;
 use log::{info, warn};
@@ -93,14 +93,12 @@ impl Args {
         let reports = run_tests(&plan, &artifacts, &self.tock, &logs);
         let json = serde_json::to_string_pretty(&reports).unwrap();
         fs::write(&results, json)?;
-        println!("{}", summary_table(&reports));
+        println!("{}", summary(&reports));
 
-        Ok(
-            match reports.iter().all(|r| r.outcome == TestOutcome::Passed) {
-                true => ExitCode::SUCCESS,
-                false => ExitCode::FAILURE,
-            },
-        )
+        Ok(match reports.iter().any(|r| r.outcome.failed()) {
+            true => ExitCode::FAILURE,
+            false => ExitCode::SUCCESS,
+        })
     }
 }
 
@@ -110,38 +108,38 @@ struct TestReport {
     outcome: TestOutcome,
 }
 
-/// Width of the summary table.
-const SUMMARY_WIDTH: u16 = 80;
-/// Maximum number of characters of a failure reason in the summary table.
-/// Longer reasons are truncated with an ellipsis.
-const SUMMARY_REASON_CHARS: usize = 200;
+/// Summarize `reports`, with one line per test and overall statistics.
+fn summary(reports: &[TestReport]) -> String {
+    let mut reports: Vec<&TestReport> = reports.iter().collect();
+    reports.sort_by_key(|r| r.outcome.failed());
 
-/// Build a table listing each test's status and the first line of its failure
-/// reason.
-fn summary_table(reports: &[TestReport]) -> comfy_table::Table {
-    let mut table = comfy_table::Table::new();
-    table.load_style(comfy_table::presets::ASCII_BORDERS_ONLY_CONDENSED);
-    table.set_content_arrangement(comfy_table::ContentArrangement::Dynamic);
-    table.set_width(SUMMARY_WIDTH);
-    table.set_header(["test", "status", "reason"]);
+    let mut out = String::new();
+    let mut counts: Vec<(&str, usize)> = Vec::new();
     for report in reports {
         let (status, reason) = match &report.outcome {
-            TestOutcome::Passed => ("passed", ""),
+            TestOutcome::Passed => ("PASSED", ""),
             TestOutcome::Failed { reason } => ("FAILED", reason.as_str()),
-            TestOutcome::InfraFailed { reason } => ("INFRA", reason.as_str()),
+            TestOutcome::InfraFailed { reason } => ("INFRA FAILED", reason.as_str()),
+            TestOutcome::KnownBroken { reason } => ("KNOWN BROKEN", reason.as_str()),
         };
-        let mut reason = reason.lines().next().unwrap_or("").to_string();
-        if let Some((cut, _)) = reason.char_indices().nth(SUMMARY_REASON_CHARS) {
-            reason.truncate(cut);
-            reason.push('…');
+
+        out += &format!("{status:<12}  {}\n", report.id);
+        for line in reason.lines() {
+            out += &format!("    {line}\n");
         }
-        table.add_row([report.id.as_str(), status, &reason]);
+
+        match counts.iter_mut().find(|(s, _)| *s == status) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((status, 1)),
+        }
     }
-    if let Some(column) = table.column_mut(0) {
-        let half = comfy_table::Width::Percentage(50);
-        column.set_constraint(comfy_table::ColumnConstraint::UpperBoundary(half));
-    }
-    table
+
+    let counts: Vec<String> = counts
+        .iter()
+        .map(|(status, count)| format!("{count} {}", status.to_lowercase()))
+        .collect();
+
+    out + "\n" + &counts.join(", ")
 }
 
 fn run_tests(plan: &Plan, artifacts: &Path, tock: &Path, log_dir: &Path) -> Vec<TestReport> {
@@ -151,26 +149,44 @@ fn run_tests(plan: &Plan, artifacts: &Path, tock: &Path, log_dir: &Path) -> Vec<
         let id = planned.id();
         info!("=== {id} ===");
         let kernel = plan.artifact_path(artifacts, &planned.kernel);
-        let apps: Vec<PathBuf> = planned
-            .apps
-            .iter()
-            .map(|label| plan.artifact_path(artifacts, label))
-            .collect();
+        // `planned.apps` contains both installed and build-only apps, in no
+        // particular order. Look them up separately, preserving the order of
+        // each list:
+        let tabs = |apps: &[App]| -> Vec<PathBuf> {
+            apps.iter()
+                .map(|app| BuildSpec::for_app(app, planned.board).label())
+                .map(|label| plan.artifact_path(artifacts, &label))
+                .collect()
+        };
+        let apps = tabs(planned.test.apps);
         let apps: Vec<&Path> = apps.iter().map(PathBuf::as_path).collect();
+        let build_only_apps = tabs(planned.test.build_only_apps);
+        let build_only_apps: Vec<&Path> = build_only_apps.iter().map(PathBuf::as_path).collect();
 
         let mut dut = (planned.board.open)(tock);
-        let outcome = crate::test_cases::run(&mut *dut, planned.test, &kernel, &apps);
+        let outcome =
+            crate::test_cases::run(&mut *dut, planned.test, &kernel, &apps, &build_only_apps);
         if let Some(uart) = dut.uart() {
             write_log(log_dir, &id, uart.transcript());
         }
         if let Err(e) = dut.reset() {
-            warn!("failed to reset {}: {e}", planned.board);
+            warn!("failed to reset {}: {e:#}", planned.board);
         }
         match &outcome {
             TestOutcome::Passed => info!("  PASSED"),
             TestOutcome::Failed { reason } => info!("  FAILED: {reason}"),
             TestOutcome::InfraFailed { reason } => info!("  FAILED (infrastructure): {reason}"),
+            TestOutcome::KnownBroken { reason } => info!("  KNOWN BROKEN: {reason}"),
         }
+        reports.push(TestReport { id, outcome });
+    }
+
+    for broken in &plan.known_broken {
+        let id = broken.id();
+        info!("=== {id} ===");
+        info!("  KNOWN BROKEN: {}", broken.reason);
+        let reason = broken.reason.clone();
+        let outcome = TestOutcome::KnownBroken { reason };
         reports.push(TestReport { id, outcome });
     }
 
@@ -205,4 +221,54 @@ fn print_banner(plan: &Plan) {
         info!("  {line}");
     }
     info!("{rule}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TestReport, summary};
+    use crate::plan::{Plan, Selection};
+    use crate::test_cases::TestOutcome;
+
+    #[test]
+    fn summary_format_statistics() {
+        let reason = format!("timed out, last output: {}", "long ".repeat(100));
+        let failed = TestReport {
+            id: "a@board".to_string(),
+            outcome: TestOutcome::Failed {
+                reason: reason.clone(),
+            },
+        };
+        let passed = TestReport {
+            id: "b@board".to_string(),
+            outcome: TestOutcome::Passed,
+        };
+        assert_eq!(
+            summary(&[failed, passed]),
+            format!(
+                "PASSED        b@board\n\
+                 FAILED        a@board\n    {reason}\n\n\
+                 1 passed, 1 failed"
+            )
+        );
+    }
+
+    /// Ensure that the lines listing the test / board name and outcome fit into
+    /// 80 chars. We don't truncate errors, as that makes them easier to
+    /// copy-paste.
+    #[test]
+    fn summary_80_char_limit() {
+        let reports: Vec<TestReport> = Plan::compute(&Selection::default())
+            .unwrap()
+            .tests
+            .iter()
+            .map(|planned| TestReport {
+                id: planned.id(),
+                outcome: TestOutcome::Passed,
+            })
+            .collect();
+
+        for line in summary(&reports).lines() {
+            assert!(line.len() <= 80, "{line}");
+        }
+    }
 }

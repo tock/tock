@@ -9,7 +9,7 @@ Prerequisites
 
 - A libtock-c checkout
 - `tockloader`
-- QEMU (For QEMU-emulated boards like `qemu_rv64_virt` or `hifive1`)
+- QEMU (For QEMU-emulated boards like `qemu_rv64_virt` or `hifive1_qemu`)
 - OpenOCD (for boards such as `nrf52840dk` or `nrf52dk`)
 
 ### Three-stage mode

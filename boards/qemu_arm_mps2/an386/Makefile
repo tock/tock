@@ -17,7 +17,8 @@ APP_ADDRESS := 0x00040000
 # the "prog" region rather than at the start of flash. Covered by the
 # top-level `*.bin` .gitignore rule.
 LOCAL_BOARD     := mps2_an386
-LOCAL_BOARD_BIN := $(LOCAL_BOARD)_apps.bin
+# Image of the apps. Overridden by the CI integration test harness.
+LOCAL_BOARD_BIN ?= $(LOCAL_BOARD)_apps.bin
 TOCKLOADER_ARCH := cortex-m4
 
 QEMU_CMDLINE_EXTRA ?= \
@@ -31,16 +32,19 @@ QEMU_BASE_CMDLINE := \
     -semihosting \
     $(QEMU_CMDLINE_EXTRA)
 
+# Kernel to run. Overridden by the CI integration test harness.
+KERNEL ?= $(TOCK_ROOT_DIRECTORY)target/$(TARGET)/release/$(PLATFORM).bin
+
 # Run the kernel inside a qemu-system-arm "mps2-an386" machine simulation.
 .PHONY: run
-run: $(TOCK_ROOT_DIRECTORY)target/$(TARGET)/release/$(PLATFORM).bin
+run: $(KERNEL)
 	@echo
 	@echo -e "Running $$($(QEMU_CMD) --version | head -n1) with\n"\
-	  " - kernel $<\n"\
+	  " - kernel $(KERNEL)\n"\
 	  " - apps $(LOCAL_BOARD_BIN)"
 	@echo "To exit type C-a x"
 	@echo
-	$(QEMU_BASE_CMDLINE) -kernel $< \
+	$(QEMU_BASE_CMDLINE) -kernel $(KERNEL) \
 	  -device loader,file=$(LOCAL_BOARD_BIN),addr=$(APP_ADDRESS)
 
 .PHONY: qemu
