@@ -393,11 +393,11 @@ unsafe impl MPU for PagingMPU<'_> {
                 pages: pages_alloc_requested,
             });
 
-            let last_page = page_index + pages_alloc_requested;
+            let one_past_last_page_index = page_index + pages_alloc_requested;
 
             let mut sram_page_table = self.pt.borrow_mut();
 
-            for current_page in page_index..last_page {
+            for current_page in page_index..one_past_last_page_index {
                 sram_page_table[current_page] =
                     PTEntry::new(sram_page_table[current_page].address(), pages_attr);
                 config.num_regions += 1;
@@ -417,12 +417,14 @@ unsafe impl MPU for PagingMPU<'_> {
     fn remove_memory_region(&self, region: Region, config: &mut Self::MpuConfig) -> Result<(), ()> {
         unsafe {
             let start_page = calc_page_index(region.start_address() as usize);
-            let last_page = start_page + calc_alloc_pages(region.size());
+            let one_past_last_page_index = start_page + calc_alloc_pages(region.size());
 
             // Find the region that is used
             let index = config.page_information.alloc_regions.iter().position(|r| {
                 if let Some(r) = r {
-                    if r.start_index_page == start_page && r.pages == last_page - start_page {
+                    if r.start_index_page == start_page
+                        && r.pages == one_past_last_page_index - start_page
+                    {
                         return true;
                     }
                 }
@@ -439,7 +441,7 @@ unsafe impl MPU for PagingMPU<'_> {
 
             // Update the page table to remove the region
             let mut sram_page_table = self.pt.borrow_mut();
-            for page_index in start_page..last_page {
+            for page_index in start_page..one_past_last_page_index {
                 // Reset using the same Address but modify flags
                 let mut sram_page_table_flags = LocalRegisterCopy::new(0);
                 sram_page_table_flags.write(PTFLAGS::P::SET);
@@ -535,9 +537,9 @@ unsafe impl MPU for PagingMPU<'_> {
                 pages: calc_alloc_pages(aligned_app_mem_size),
             });
 
-            let last_page = start_mem_page + calc_alloc_pages(aligned_app_mem_size);
+            let one_past_last_page_index = start_mem_page + calc_alloc_pages(aligned_app_mem_size);
             let mut sram_page_table = self.pt.borrow_mut();
-            for page_index in start_mem_page..last_page {
+            for page_index in start_mem_page..one_past_last_page_index {
                 // Reset
                 sram_page_table[page_index] =
                     PTEntry::new(sram_page_table[page_index].address(), pages_attr);
@@ -607,8 +609,8 @@ unsafe impl MPU for PagingMPU<'_> {
                 let mut sram_page_table = self.pt.borrow_mut();
                 for r in current_config.alloc_regions.iter().flatten() {
                     let init_region_page = r.start_index_page;
-                    let last_region_page = init_region_page + r.pages;
-                    for page_index in init_region_page..last_region_page {
+                    let one_past_last_page_index = init_region_page + r.pages;
+                    for page_index in init_region_page..one_past_last_page_index {
                         // Reset using the same Address setting flags
                         sram_page_table[page_index] =
                             PTEntry::new(sram_page_table[page_index].address(), r.flags_clear);
@@ -627,8 +629,8 @@ unsafe impl MPU for PagingMPU<'_> {
                 let mut sram_page_table = self.pt.borrow_mut();
                 for r in app_config.alloc_regions.iter().flatten() {
                     let init_region_page = r.start_index_page;
-                    let last_region_page = init_region_page + r.pages;
-                    for page_index in init_region_page..last_region_page {
+                    let one_past_last_page_index = init_region_page + r.pages;
+                    for page_index in init_region_page..one_past_last_page_index {
                         // Reset using the same Address setting flags
                         sram_page_table[page_index] =
                             PTEntry::new(sram_page_table[page_index].address(), r.flags_set);
