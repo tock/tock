@@ -7,9 +7,9 @@
 
 use crate::machine_timer::Clint;
 use core::fmt::Write;
-use kernel::platform::chip::{Chip, InterruptService};
+use kernel::platform::chip::InterruptService;
 use kernel::utilities::StaticRef;
-use rv32i::csr::{CSR, mcause, mie::mie, mip::mip};
+use rv32i::csr::{CSR, mcause, mie::mie, mip::mip, mstatus::mstatus};
 use rv32i::pmp::{PMPUserMPU, simple::SimplePMP};
 use rv32i::syscall::SysCall;
 use tock_registers_v0::interfaces::{ReadWriteable, Readable};
@@ -71,19 +71,6 @@ impl<'a, I: InterruptService + 'a> VeeR<'a, I> {
         let pic = Pic::new(PIC_BASE);
         pic.enable_all();
     }
-
-    unsafe fn handle_pic_interrupts(&self, pic: &Pic) {
-        while let Some(interrupt) = pic.get_saved_interrupts() {
-            if !self.pic_interrupt_service.service_interrupt(interrupt) {
-                panic!("Unhandled interrupt {}", interrupt);
-            }
-
-            self.with_interrupts_disabled(|| {
-                // Safe as interrupts are disabled
-                pic.complete(interrupt);
-            });
-        }
-    }
 }
 
 impl<'a, I: InterruptService + 'a> kernel::platform::chip::Chip for VeeR<'a, I> {
@@ -101,38 +88,50 @@ impl<'a, I: InterruptService + 'a> kernel::platform::chip::Chip for VeeR<'a, I> 
         &self.userspace_kernel_boundary
     }
 
+    /// Service all pending interrupts.
+    ///
+    /// This disables CPU interrupt delivery (clearing `mstatus::MIE`) while
+    /// handling interrupts. Before this function returns, it unconditionally
+    /// enables interrupts by setting `mstatus::MIE`, regardless of the status of
+    /// this bit prior to function entry.
     fn service_pending_interrupts(&self) {
         // Need to create a PIC object to use
         let pic = Pic::new(PIC_BASE);
 
-        loop {
-            let mip = CSR.mip.extract();
+        // The trap handlers clear `MIE` when receiving an interrupt. However, we
+        // can also enter this function without having taken a trap, so make sure
+        // that interrupts are disabled while we handle them.
+        CSR.mstatus.modify(mstatus::mie::CLEAR);
 
+        while self.has_pending_interrupts() {
             // Check if the timer interrupt is pending
-            if mip.is_set(mip::mtimer) {
+            if CSR.mip.is_set(mip::mtimer) {
                 self.mtimer.handle_interrupt();
             }
-            if pic.get_saved_interrupts().is_some() {
-                unsafe {
-                    self.handle_pic_interrupts(&pic);
-                }
-            }
 
-            if !mip.any_matching_bits_set(mip::mtimer::SET) && pic.get_saved_interrupts().is_none()
-            {
-                break;
+            while let Some(interrupt) = pic.next_pending() {
+                if !self.pic_interrupt_service.service_interrupt(interrupt) {
+                    panic!("Unhandled interrupt {}", interrupt);
+                }
+
+                // SAFETY: `complete` must be called with interrupts disabled,
+                // which we do at the top of this function.
+                unsafe {
+                    pic.complete(interrupt);
+                }
             }
         }
 
-        // Re-enable all MIE interrupts that we care about. Since we looped
-        // until we handled them all, we can re-enable all of them.
-        CSR.mie.modify(mie::mext::SET + mie::mtimer::SET);
+        // The trap handlers clear `MIE` when receiving an interrupt. Now that
+        // we've handled all of them, enable CPU interrupts again.
+        CSR.mstatus.modify(mstatus::mie::SET);
     }
 
     fn has_pending_interrupts(&self) -> bool {
-        let pic = Pic::new(PIC_BASE);
-        let mip = CSR.mip.extract();
-        pic.get_saved_interrupts().is_some() || mip.any_matching_bits_set(mip::mtimer::SET)
+        // Check for the machine timer interrupt, and the machine external
+        // interrupt asserted by the PIC.
+        CSR.mip
+            .any_matching_bits_set(mip::mtimer::SET + mip::mext::SET)
     }
 
     fn sleep(&self) {
@@ -175,7 +174,7 @@ fn handle_exception(exception: mcause::Exception) {
     }
 }
 
-unsafe fn handle_interrupt(intr: mcause::Interrupt) {
+fn handle_interrupt(intr: mcause::Interrupt) {
     match intr {
         mcause::Interrupt::UserSoft
         | mcause::Interrupt::UserTimer
@@ -191,34 +190,20 @@ unsafe fn handle_interrupt(intr: mcause::Interrupt) {
         mcause::Interrupt::MachineSoft => {
             CSR.mie.modify(mie::msoft::CLEAR);
         }
-        mcause::Interrupt::MachineTimer => {
-            CSR.mie.modify(mie::mtimer::CLEAR);
-        }
-        mcause::Interrupt::MachineExternal => {
-            // We received an interrupt, disable interrupts while we handle them
-            CSR.mie.modify(mie::mext::CLEAR);
-
-            // Need to create a PIC object to use
-            let pic = Pic::new(PIC_BASE);
-
-            // Claim the interrupt, unwrap() as we know an interrupt exists
-            // Once claimed this interrupt won't fire until it's completed
-            // NOTE: The interrupt is no longer pending in the PIC
-            loop {
-                let interrupt = pic.next_pending();
-
-                match interrupt {
-                    Some(irq) => {
-                        // Safe as interrupts are disabled
-                        pic.save_interrupt(irq);
-                    }
-                    None => {
-                        // Enable generic interrupts
-                        CSR.mie.modify(mie::mext::SET);
-                        break;
-                    }
-                }
-            }
+        mcause::Interrupt::MachineTimer | mcause::Interrupt::MachineExternal => {
+            // We don't handle interrupts synchronously here, and instead just
+            // clear the `MPIE` flag, which upon trap return will clear the
+            // `MIE` flag. The kernel loop will eventually call
+            // [`Chip::service_pending_interrupts`], which services all pending
+            // interrupts and re-enables `MIE`.
+            //
+            // We must not mask or claim the interrupt here instead: when an
+            // interrupt arrives after the kernel loop's last check for pending
+            // interrupts, but before switching to a process, that process would
+            // then run without being interrupted. By leaving the interrupt
+            // pending in hardware, it causes an immediate return to the kernel
+            // once `switch_to_process` re-enables `MIE`.
+            CSR.mstatus.modify(mstatus::mpie::CLEAR);
         }
 
         mcause::Interrupt::Unknown(_) => {
@@ -248,14 +233,14 @@ pub unsafe extern "C" fn start_trap_rust() {
 
 /// Function that gets called if an interrupt occurs while an app was running.
 ///
-/// mcause is passed in, and this function should correctly handle disabling the
-/// interrupt that fired so that it does not trigger again.
+/// mcause is passed in, and this function should ensure that the interrupt that
+/// fired does not trigger again until the kernel handles it.
 #[export_name = "_disable_interrupt_trap_rust_from_app"]
 pub unsafe extern "C" fn disable_interrupt_trap_handler(mcause_val: u32) {
     match mcause::Trap::from(mcause_val as usize) {
-        mcause::Trap::Interrupt(interrupt) => unsafe {
+        mcause::Trap::Interrupt(interrupt) => {
             handle_interrupt(interrupt);
-        },
+        }
         _ => {
             panic!("unexpected non-interrupt\n");
         }
