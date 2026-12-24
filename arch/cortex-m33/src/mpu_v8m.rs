@@ -474,8 +474,8 @@ unsafe impl<const NUM_REGIONS: usize> mpu::MPU for MPU<NUM_REGIONS> {
                 return Err(());
             }
 
-            // Make sure the region fits in the unallocated memory.
-            if region_size as usize > unallocated_memory_size {
+            // Aligning the start up can push the end past the unallocated memory.
+            if region_end.addr() > unallocated_memory_start.addr() + unallocated_memory_size {
                 return Err(());
             }
 
@@ -556,8 +556,8 @@ unsafe impl<const NUM_REGIONS: usize> mpu::MPU for MPU<NUM_REGIONS> {
                 .checked_sub(region_start.addr())
                 .ok_or(())?;
 
-            // Make sure the region fits in the unallocated memory.
-            if region_size > unallocated_memory_size {
+            // Aligning the start up can push the end past the unallocated memory.
+            if region_end.addr() > unallocated_memory_start.addr() + unallocated_memory_size {
                 return Err(());
             }
 
@@ -670,5 +670,81 @@ unsafe impl<const NUM_REGIONS: usize> mpu::MPU for MPU<NUM_REGIONS> {
             self.hardware_is_configured_for.set(config.id);
             config.is_dirty.set(false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kernel::platform::mpu::{MPU as _, Permissions};
+
+    #[repr(align(32))]
+    struct Arena([u8; 256]);
+
+    fn test_mpu(regs: &[u32; 64]) -> MPU<8> {
+        // The allocation functions do not access the registers.
+        unsafe { MPU::new(StaticRef::new(regs.as_ptr().cast::<MpuRegisters>())) }
+    }
+
+    #[test]
+    fn allocate_region_refuses_end_past_unallocated_memory() {
+        let regs = [0u32; 64];
+        let mpu = test_mpu(&regs);
+        let arena = Arena([0; 256]);
+        let mut config = mpu.new_config().unwrap();
+
+        // Aligning the start up moves the region end 28 bytes past the buffer end.
+        let start = arena.0.as_ptr().wrapping_add(4);
+        let region = mpu.allocate_region(start, 64, 64, Permissions::ReadWriteOnly, &mut config);
+        assert!(region.is_none());
+    }
+
+    #[test]
+    fn allocate_region_grants_aligned_region_inside_unallocated_memory() {
+        let regs = [0u32; 64];
+        let mpu = test_mpu(&regs);
+        let arena = Arena([0; 256]);
+        let base = arena.0.as_ptr();
+
+        let mut config = mpu.new_config().unwrap();
+        let region = mpu
+            .allocate_region(base, 64, 64, Permissions::ReadWriteOnly, &mut config)
+            .unwrap();
+        assert_eq!(region.start_address(), base);
+        assert_eq!(region.size(), 64);
+
+        // Region [32, 96) lies inside the unallocated memory [4, 132).
+        let mut config = mpu.new_config().unwrap();
+        let region = mpu
+            .allocate_region(
+                base.wrapping_add(4),
+                128,
+                64,
+                Permissions::ReadWriteOnly,
+                &mut config,
+            )
+            .unwrap();
+        assert_eq!(region.start_address(), base.wrapping_add(32));
+        assert_eq!(region.size(), 64);
+    }
+
+    #[test]
+    fn allocate_app_memory_region_refuses_end_past_unallocated_memory() {
+        let regs = [0u32; 64];
+        let mpu = test_mpu(&regs);
+        let arena = Arena([0; 256]);
+        let mut config = mpu.new_config().unwrap();
+
+        let start = arena.0.as_ptr().wrapping_add(4);
+        let region = mpu.allocate_app_memory_region(
+            start,
+            64,
+            64,
+            32,
+            32,
+            Permissions::ReadWriteOnly,
+            &mut config,
+        );
+        assert!(region.is_none());
     }
 }
