@@ -83,66 +83,13 @@ pub unsafe extern "C" fn systick_handler_arm_v7m() {
 /// - OUTPUTS:
 ///   - This writes to `r0`, a caller-saved register.
 ///   - This writes to `r1`, a caller-saved register.
-///   - This writes to `r2`, a caller-saved register.
-///   - This writes to `r3`, a caller-saved register.
-/// - This does not fall-through, it branches in both arms of the branch.
+/// - This does not fall-through, it branches at the end.
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 #[unsafe(naked)]
 pub unsafe extern "C" fn svc_handler_arm_v7m() {
     use core::arch::naked_asm;
     naked_asm!(
         "
-    // First check to see which direction we are going in.
-    //
-    // We use `SVC_SWITCH_TO_APP`, which is set by the `switch_to_user` code,
-    // to reliably determine if we should switch from kernel to user, or if this
-    // is an `svc` issued from a userspace app. Upon switching to an app, we're
-    // responsible for clearing `SVC_SWITCH_TO_APP`.
-    //
-    // This used to use the link register (containing EXC_RETURN)'s SPSEL bit,
-    // but that turns out to be unreliable with tail-chained exception handlers.
-    // See the doc comment on `SVC_SWITCH_TO_APP` for more information.
-    ldr r0, ={svc_switch_to_app}      // r0 = &SVC_SWITCH_TO_APP
-    ldr r1, [r0]                      // r1 = SVC_SWITCH_TO_APP
-    cmp r1, #0                        // r1 == 0 (coming from app)
-    beq 100f // to_kernel
-
-    // If we get here, then this is a context switch from the kernel to the
-    // application. We must clear `SVC_SWITCH_TO_APP`, such that we reliably
-    // recognize the next `svc` as coming from an app.
-    mov r1, #0                        // r1 = 0 (coming from app)
-    str r1, [r0]                      // *&SVC_SWITCH_TO_APP = 0
-
-    // Use the CONTROL register to set the thread mode to unprivileged to run
-    // the application.
-    //
-    // CONTROL[2]: FPCA (Floating-Point Context Active)
-    //   0 = No active floating-point context
-    //   1 = Floating-point context active (FPU registers saved on exception entry)
-    // CONTROL[1]: SPSEL (Stack Pointer Select)
-    //   0 = Main Stack Pointer (MSP) is used
-    //   1 = Process Stack Pointer (PSP) is used
-    // CONTROL[0]: nPriv (Priviledged Mode?)
-    //   0 = Privileged in thread mode
-    //   1 = User state in thread mode <--------- set to this here
-    //
-    // Do not change other CONTROL bits.
-    mrs r0, CONTROL                   // r0 = CONTROL
-    orr r0, #1                        // r0 = r0 | 0x1
-    msr CONTROL, r0                   // CONTROL.nPriv = 1
-    // CONTROL writes must be followed by an Instruction Synchronization Barrier
-    // (ISB). https://developer.arm.com/documentation/dai0321/latest
-    isb
-
-    // The link register is set to the `EXC_RETURN` value on exception entry. To
-    // ensure we execute using the process stack we set the SPSEL bit to 1
-    // to use the alternate (process) stack.
-    orr lr, lr, #4                    // LR = LR | 0b100
-
-    // Switch to the app.
-    bx lr
-
-100: // to_kernel
     // An application called a syscall. We mark this in the global variable
     // `SYSCALL_FIRED` which is stored in the syscall file.
     // `UserspaceKernelBoundary` will use this variable to decide why the app
@@ -181,7 +128,56 @@ pub unsafe extern "C" fn svc_handler_arm_v7m() {
     bx lr
         ",
         syscall_fired = sym cortexm::syscall::SYSCALL_FIRED,
-        svc_switch_to_app = sym cortexm::syscall::SVC_SWITCH_TO_APP,
+    );
+}
+
+/// PendSV handler of ARMv7-M to switch from kernel to userspace.
+///
+/// For documentation of this function, please see
+/// `CortexMVariant::PENDSV_HANDLER`.
+///
+/// # Safety
+///
+/// - INPUTS:
+///   - This reads the `lr`, which is part of the calling convention.
+/// - OUTPUTS:
+///   - This writes to `r0`, a caller-saved register.
+/// - This does not fall-through, it branches at the end.
+#[cfg(all(target_arch = "arm", target_os = "none"))]
+#[unsafe(naked)]
+pub unsafe extern "C" fn pendsv_handler_arm_v7m() {
+    use core::arch::naked_asm;
+    naked_asm!(
+        "
+    // Use the CONTROL register to set the thread mode to unprivileged to run
+    // the application.
+    //
+    // CONTROL[2]: FPCA (Floating-Point Context Active)
+    //   0 = No active floating-point context
+    //   1 = Floating-point context active (FPU registers saved on exception entry)
+    // CONTROL[1]: SPSEL (Stack Pointer Select)
+    //   0 = Main Stack Pointer (MSP) is used
+    //   1 = Process Stack Pointer (PSP) is used
+    // CONTROL[0]: nPriv (Priviledged Mode?)
+    //   0 = Privileged in thread mode
+    //   1 = User state in thread mode <--------- set to this here
+    //
+    // Do not change other CONTROL bits.
+    mrs r0, CONTROL                   // r0 = CONTROL
+    orr r0, #1                        // r0 = r0 | 0x1
+    msr CONTROL, r0                   // CONTROL.nPriv = 1
+    // CONTROL writes must be followed by an Instruction Synchronization Barrier
+    // (ISB). https://developer.arm.com/documentation/dai0321/latest
+    isb
+
+    // The link register is set to the `EXC_RETURN` value on exception entry. To
+    // ensure we execute using the process stack we set the SPSEL bit to 1
+    // to use the alternate (process) stack.
+    orr lr, lr, #4                    // LR = LR | 0b100
+
+    // Switch to the app.
+    bx lr
+        "
     );
 }
 
@@ -338,26 +334,53 @@ pub unsafe fn switch_to_user_arm_v7m(
     // Load bottom of stack into Process Stack Pointer.
     msr psp, r0                       // PSP = r0
 
+    // Set the PendSV exception to pending to request a switch to the application.
+    // The kernel runs with interrupts masked, so it is only taken once we unmask
+    // them below. See the documentation of the `cortexm` crate.
+    ldr r4, =0xe000ed04               // r4 = &SCB.ICSR
+    mov r5, #0x10000000               // r5 = ICSR.PENDSVSET
+    str r5, [r4]                      // *ICSR = PENDSVSET
+
     // Load non-hardware-stacked registers from the process stored state. Ensure
     // that the address register (right now r1) is stored in a callee saved
     // register.
     ldmia r1, {{r4-r11}}              // r4 = r1[0], r5 = r1[1], ...
 
-    // Indicate that the next `svc` instruction intends to switch from kernel to
-    // an app, and then generate the SVC exception. See the documentation of
-    // `SVC_SWITCH_TO_APP` for more information. `r0` should be free to use
-    // here, as we've saved it at PSP. We use `r0` as a non-zero value, as
-    // Rust's references are guaranteed to have non-zero addresses. There is no
-    // other meaning in the value we write here.
-    ldr r0, ={svc_switch_to_app}      // r0 = &SVC_SWITCH_TO_APP
-    str r0, [r0]                      // *&SVC_SWITCH_TO_APP = <nonzero>
-    // It doesn't matter which SVC number we use here as it is not used in the
-    // exception handler. Data being returned from a syscall is transferred on
-    // the app's stack.
-    svc 0xff
+    // Ensure that PendSV is pending before we unmask interrupts. Otherwise, the
+    // CPU could take another pending interrupt first.
+    //
+    // Writes to ICSR must be followed by a DSB, which completes the write, and
+    // an ISB, which makes its side effects visible (ARM DDI 0403E.b §A3.7).
+    // ARMv8-M also uses this code, where a DSB alone is not sufficient
+    // (ARM DDI 0553B.o §B7.13.7).
+    dsb
+    isb
+
+    // Unmask interrupts, which switches to the application.
+    //
+    // As documented on the `cortexm` crate, Tock's PendSV runs with the
+    // highest priority. Unmasking interrupts allows the CPU to also run any
+    // other pending interrupt handlers (e.g., SysTick), _after_ PendSV has
+    // switched to the process. These handlers will then immediately switch
+    // back to the kernel.
+    //
+    // `cpsie` must be followed by an ISB for the new execution priority to be
+    // visible (ARM DDI 0403E.b §B5.2.1), and for PendSV to be taken before any
+    // following instructions (AN321, ARM DAI 0321A §4.7). Otherwise, a Cortex-M3
+    // or M4 may execute up to two more instructions before it.
+    // AN321 only applies to v6-M and v7-M, for ARMv8-M we rely on its
+    // backward-compatibility to ARMv7-M.
+    cpsie i
+    isb
 
     // When execution returns here we have switched back to the kernel from the
-    // application.
+    // application. Mask interrupts again while the kernel is running.
+    //
+    // No barrier required, `cpsid` is self-synchronizing
+    // (ARM DDI 0403E.b §B5.2.1; AN321, ARM DAI 0321A §4.8).
+    // AN321 only applies to v6-M and v7-M, for ARMv8-M we rely on its
+    // backward-compatibility to ARMv7-M.
+    cpsid i
 
     // Push non-hardware-stacked registers into the saved state for the
     // application.
@@ -383,7 +406,6 @@ pub unsafe fn switch_to_user_arm_v7m(
             out("r10") _,
             out("r11") _,
             out("r12") _,
-            svc_switch_to_app = sym cortexm::syscall::SVC_SWITCH_TO_APP,
         );
 
         user_stack
@@ -756,6 +778,11 @@ pub unsafe extern "C" fn systick_handler_arm_v7m() {
 
 #[cfg(not(all(target_arch = "arm", target_os = "none")))]
 pub unsafe extern "C" fn svc_handler_arm_v7m() {
+    unimplemented!()
+}
+
+#[cfg(not(all(target_arch = "arm", target_os = "none")))]
+pub unsafe extern "C" fn pendsv_handler_arm_v7m() {
     unimplemented!()
 }
 

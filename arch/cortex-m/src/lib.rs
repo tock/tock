@@ -3,6 +3,51 @@
 // Copyright Tock Contributors 2022.
 
 //! Generic support for all Cortex-M platforms.
+//!
+//! # Interrupts and Context Switches
+//!
+//! The Tock kernel always runs with interrupts masked (`PRIMASK` is set). Tock
+//! only unmasks them while a process is running:
+//!
+//! - [`initialize_ram_jump_to_main`] masks interrupts after a reset.
+//! - [`CortexMVariant::switch_to_user`] unmasks interrupts when it switches to a
+//!   process, and masks them again once it is back in the kernel.
+//!
+//! The kernel handles pending interrupts by checking the NVIC directly in each
+//! kernel loop iteration and does not rely on the ISR.
+//!
+//! An interrupt can arrive after the kernel last checked for pending
+//! interrupts, but before it switched to a process. The kernel needs to ensure
+//! that such an interrupt is handled immediately, without first running the
+//! process for its timeslice. This requires us to unmask interrupts and switch
+//! to a process in one atomic step.
+//!
+//! To achieve this, we use the PendSV handler to switch to a process, and the
+//! synchronous SVC handler to switch from a process to the kernel.
+//!
+//! - **Kernel to process**: PendSV ([`CortexMVariant::PENDSV_HANDLER`]).
+//!
+//!   `switch_to_user` sets this exception to pending, and then unmasks
+//!   interrupts. It runs data and instruction barriers to ensure this exception
+//!   is taken immediately, without further executing kernel code.
+//!
+//!   Among pending exceptions with the same priority, Cortex-M prioritizes
+//!   lowest exception number first. PendSV has a lower number than SysTick and
+//!   all external interrupts. We also ensure that PendSV is assigned the
+//!   highest priority. This ensures that PendSV always runs immediately and
+//!   synchronously in `switch_to_user`.
+//!
+//!   Any other pending interrupts are then taken as soon as PendSV has switched
+//!   to the process. Their handlers immediately switch back to the kernel.
+//!
+//! - **Process to kernel**: SVC ([`CortexMVariant::SVC_HANDLER`]) for system
+//!   calls, or the handler of any interrupt or fault that occurs while the
+//!   process is running.
+//!
+//!   These handlers are invoked while running the process, and then cause a
+//!   return back to the kernel (thread mode with the privileged stack), after
+//!   the point at which the PendSV exception was taken to initially switch to
+//!   userspace.
 
 #![no_std]
 
@@ -84,9 +129,18 @@ pub trait CortexMVariant {
     /// mark the interrupt as pending.
     const SYSTICK_HANDLER: unsafe extern "C" fn();
 
-    /// This is called after a `svc` instruction, both when switching to
-    /// userspace and when userspace makes a system call.
+    /// The SVC handler switches from userspace to the kernel.
+    ///
+    /// This is called after a `svc` instruction, when userspace makes a system
+    /// call. It switches back to the kernel.
     const SVC_HANDLER: unsafe extern "C" fn();
+
+    /// The PendSV handler switches from the kernel to userspace.
+    ///
+    /// This is called when `switch_to_user` sets the PendSV exception to pending
+    /// and unmasks interrupts. See the [crate documentation](crate) for why we
+    /// use PendSV for this.
+    const PENDSV_HANDLER: unsafe extern "C" fn();
 
     /// Hard fault handler.
     const HARD_FAULT_HANDLER: unsafe extern "C" fn();
@@ -169,6 +223,22 @@ pub unsafe extern "C" fn initialize_ram_jump_to_main() {
     use core::arch::naked_asm;
     naked_asm!(
         "
+    // The kernel always runs with interrupts masked. They are only unmasked while
+    // a process is running. See the documentation of this crate.
+    cpsid i
+
+    // Switching to a process requires PendSV to have the highest priority. This
+    // is the case after a reset, but a bootloader may have changed it.
+    //
+    // This also sets SysTick to its default (highest) priority:
+    // - SHPR3[31:24] SysTick priority = 0
+    // - SHPR3[23:16] PendSV priority = 0
+    // - SHPR3[15:8]  Reserved
+    // - SHPR3[7:0]   DebugHandler priority = 0
+    ldr r0, =0xe000ed20 // r0 = &SCB.SHPR3
+    movs r1, #0         // r1 = 0
+    str r1, [r0]        // *SHPR3 = 0
+
     // Start by initializing .bss memory. The Tock linker script defines
     // `_szero` and `_ezero` to mark the .bss segment.
     ldr r0, =_szero     // r0 = first address of .bss
