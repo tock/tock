@@ -1227,6 +1227,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nucleo_wl55jc"
+version = "0.2.4-dev"
+dependencies = [
+ "capsules-core",
+ "capsules-system",
+ "components",
+ "cortexm4",
+ "kernel",
+ "stm32wl5x",
+ "tock_build_scripts",
+]
+
+[[package]]
 name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

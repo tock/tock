@@ -41,6 +41,7 @@ members = [
     "boards/sma_q3",
     "boards/nucleo_f429zi",
     "boards/nucleo_f446re",
+    "boards/nucleo_wl55jc",
     "boards/nucleo_u545re_q",
     "boards/particle_boron",
     "boards/pico_explorer_base",
