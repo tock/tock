@@ -134,6 +134,7 @@ members = [
     "chips/stm32u545",
     "chips/stm32u5xx",
     "chips/stm32f4xx",
+    "chips/stm32wl5x",
     "chips/veer_el2",
     "chips/stm32wle5xx",
     "chips/stm32wle5jc",

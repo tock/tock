@@ -1922,6 +1922,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "stm32wl5x"
+version = "0.2.4-dev"
+dependencies = [
+ "cortexm4",
+ "enum_primitive",
+ "kernel",
+ "tock-registers 0.11.0",
+]
+
+[[package]]
 name = "stm32wle5jc"
 version = "0.2.4-dev"
 dependencies = [
