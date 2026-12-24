@@ -1939,9 +1939,8 @@ name = "stm32wl5x"
 version = "0.2.4-dev"
 dependencies = [
  "cortexm4",
- "enum_primitive",
  "kernel",
- "tock-registers 0.11.0",
+ "stm32wlxx",
 ]
 
 [[package]]
@@ -1950,11 +1949,11 @@ version = "0.2.4-dev"
 dependencies = [
  "cortexm4",
  "kernel",
- "stm32wle5xx",
+ "stm32wlxx",
 ]
 
 [[package]]
-name = "stm32wle5xx"
+name = "stm32wlxx"
 version = "0.2.4-dev"
 dependencies = [
  "cortexm4",

@@ -2,70 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2025.
 
-//! Peripheral implementations for the STM32WL5x MCUs (STM32WL55xx and
-//! STM32WL54xx).
+//! Support for the STM32WL5x MCUs (STM32WL55xx and STM32WL54xx).
+//!
+//! The peripheral drivers are in the `stm32wlxx` crate.
 //!
 //! Reference manual: RM0453.
 
 #![no_std]
 
-pub mod chip;
-pub mod chip_specific;
-pub mod nvic;
+pub use stm32wlxx::{
+    chip, clocks, dbg, device_signature, exti, flash, gpio, i2c, nvic, pwr, rcc, spi, subghz_radio,
+    syscfg, tim2, usart,
+};
 
-// Peripherals
-pub mod dbg;
-pub mod device_signature;
-pub mod exti;
-pub mod flash;
-pub mod gpio;
-pub mod i2c;
-pub mod pwr;
-pub mod rcc;
-pub mod spi;
-pub mod subghz_radio;
-pub mod syscfg;
-pub mod tim2;
-pub mod usart;
+pub mod chip_specs;
 
-// Clocks
-pub mod clocks;
-
-#[cfg(test)]
-mod tests;
-
-use cortexm4::{CortexM4, CortexMVariant, initialize_ram_jump_to_main, unhandled_interrupt};
-
-extern "C" {
-    // _estack is not really a function, but it makes the types work
-    // You should never actually invoke it!!
-    fn _estack();
-}
-
-#[cfg_attr(
-    all(target_arch = "arm", target_os = "none"),
-    link_section = ".vectors"
-)]
-// used Ensures that the symbol is kept until the final binary
-#[cfg_attr(all(target_arch = "arm", target_os = "none"), used)]
-pub static BASE_VECTORS: [unsafe extern "C" fn(); 16] = [
-    _estack,
-    initialize_ram_jump_to_main,
-    unhandled_interrupt,          // NMI
-    CortexM4::HARD_FAULT_HANDLER, // Hard Fault
-    unhandled_interrupt,          // MemManage
-    unhandled_interrupt,          // BusFault
-    unhandled_interrupt,          // UsageFault
-    unhandled_interrupt,
-    unhandled_interrupt,
-    unhandled_interrupt,
-    unhandled_interrupt,
-    CortexM4::SVC_HANDLER, // SVC
-    unhandled_interrupt,   // DebugMon
-    unhandled_interrupt,
-    unhandled_interrupt,       // PendSV
-    CortexM4::SYSTICK_HANDLER, // SysTick
-];
+use cortexm4::{CortexM4, CortexMVariant};
 
 // CPU1 vector table (RM0453, table 89).
 #[cfg_attr(all(target_arch = "arm", target_os = "none"), link_section = ".irqs")]

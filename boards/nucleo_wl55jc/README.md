@@ -25,7 +25,7 @@ Tock runs on the Cortex-M4. The Cortex-M0+ is not started.
 | System clock | 48 MHz, from HSI16 and the PLL                                 |
 
 The sub-GHz radio, I2C and SPI are not available to apps yet. See the
-[chip README](../../chips/stm32wl5x/README.md) for the state of the drivers.
+[driver README](../../chips/stm32wlxx/README.md) for the state of the drivers.
 
 ## Getting started
 

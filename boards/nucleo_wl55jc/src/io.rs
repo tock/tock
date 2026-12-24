@@ -12,7 +12,7 @@ use kernel::utilities::io_write::IoWrite;
 use kernel::hil::led::Led;
 use kernel::hil::uart;
 use kernel::hil::uart::Configure;
-use stm32wl5x::chip_specific::Stm32wl5xSpecs;
+use stm32wl5x::chip_specs::Stm32wl5xSpecs;
 use stm32wl5x::clocks;
 use stm32wl5x::gpio::PinId;
 

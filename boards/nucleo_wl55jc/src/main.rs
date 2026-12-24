@@ -22,7 +22,7 @@ use kernel::platform::chip::Chip;
 use kernel::platform::{KernelResources, SyscallDriverLookup};
 use kernel::utilities::single_thread_value::SingleThreadValue;
 use kernel::{create_capability, debug, static_init};
-use stm32wl5x::chip_specific::Stm32wl5xSpecs;
+use stm32wl5x::chip_specs::Stm32wl5xSpecs;
 use stm32wl5x::clocks::pll::PllTargets;
 use stm32wl5x::exti::LineId;
 use stm32wl5x::gpio::{AlternateFunction, Mode, PinId, PortId};
@@ -32,10 +32,10 @@ use stm32wl5x::rcc::system_clock::SysClockSource;
 /// Support routines for debugging I/O.
 pub mod io;
 
-type Peripherals = stm32wl5x::chip::Stm32wl5xDefaultPeripherals<'static, Stm32wl5xSpecs>;
+type Peripherals = stm32wl5x::chip::Stm32wlxxDefaultPeripherals<'static, Stm32wl5xSpecs>;
 
 /// This platform's chip type:
-pub type ChipHw = stm32wl5x::chip::Stm32wl5x<'static, Peripherals>;
+pub type ChipHw = stm32wl5x::chip::Stm32wlxx<'static, Peripherals>;
 
 /// Frequency of the system clock
 const SYS_CLOCK_MHZ: u32 = 48;
