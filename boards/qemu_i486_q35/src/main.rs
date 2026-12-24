@@ -258,7 +258,7 @@ impl kernel::hil::keyboard::KeyboardClient for QemuI386Q35Platform {
 // fix is decided. See: https://github.com/tock/tock/pull/4662
 #[allow(unsupported_calling_conventions)]
 #[unsafe(no_mangle)]
-unsafe extern "cdecl" fn main() {
+unsafe extern "cdecl" fn main() -> ! {
     // ---------- BASIC INITIALIZATION -----------
 
     // Initialize deferred calls very early.
@@ -620,5 +620,5 @@ unsafe extern "cdecl" fn main() {
         debug!("{:?}", err);
     });
 
-    board_kernel.kernel_loop(platform, chip, Some(&platform.ipc), &main_loop_cap);
+    board_kernel.kernel_loop(platform, chip, Some(&platform.ipc), &main_loop_cap)
 }

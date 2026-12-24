@@ -211,7 +211,6 @@ impl<'a, I: InterruptService + 'a> kernel::platform::chip::Chip for NRF52<'a, I>
         unsafe {
             crate::crt1::fix_errata();
         }
-        crate::crt1::initialize_vector_table();
 
         // # Safety
         //

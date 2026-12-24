@@ -254,19 +254,16 @@ unsafe fn get_peripherals() -> (
     (peripherals, clocks, resets)
 }
 
+// Generate the reset handler and the first two vector table entries. The reset
+// handler initializes RAM and then calls `main`.
+cortexm33::tock_entry!(main);
+
 /// Main function called after RAM initialized.
 ///
 /// # Safety
 ///
-/// ## `no_mangle`
-///
-/// We use `main` as a symbol in the arch crate's initialization routine to jump
-/// here. We guarantee no other symbol has the same name.
-///
-/// Note: this requires a global/uniqueness guarantee.
-/// See <https://github.com/tock/tock/issues/5250>.
-#[unsafe(no_mangle)]
-pub unsafe fn main() {
+/// Only called once, by the reset handler that `tock_entry!()` generates.
+unsafe extern "C" fn main() -> ! {
     ChipHw::init();
 
     // Initialize deferred calls very early.
@@ -501,5 +498,5 @@ pub unsafe fn main() {
         chip,
         Some(&raspberry_pi_pico.ipc),
         &main_loop_capability,
-    );
+    )
 }

@@ -13,6 +13,7 @@ pub use cortexm::semihosting;
 pub use cortexm::support;
 pub use cortexm::syscall;
 pub use cortexm::thread_id;
+pub use cortexm::tock_entry;
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 struct HardFaultStackedRegisters {

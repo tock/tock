@@ -16,6 +16,7 @@ screen_sh1106 = []
 
 [dependencies]
 kernel = { path = "../../../kernel" }
+cortexm4 = { path = "../../../arch/cortex-m4" }
 nrf52840 = { path = "../../../chips/nrf52840" }
 nrf52840dk = { path = "../../nordic/nrf52840dk" }
 capsules-core = { path = "../../../capsules/core" }

@@ -574,7 +574,7 @@ unsafe fn setup() -> (
 /// This function is called from the arch crate after some very basic RISC-V
 /// setup and RAM initialization.
 #[unsafe(no_mangle)]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let (board_kernel, esp32_c3_board, chip, _peripherals) = unsafe { setup() };
 
     let main_loop_cap = create_capability!(capabilities::MainLoopCapability);
@@ -584,5 +584,5 @@ pub unsafe fn main() {
         chip,
         None::<&kernel::ipc::IPC<0>>,
         &main_loop_cap,
-    );
+    )
 }

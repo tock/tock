@@ -73,19 +73,28 @@ impl KernelResources<ChipHw> for Platform {
     }
 }
 
+// Generate the reset handler and the first two vector table entries. The reset
+// handler initializes RAM and then calls `main`.
+cortexm4::tock_entry!(main);
+
 /// Main function called after RAM initialized.
 ///
 /// # Safety
 ///
-/// ## `no_mangle`
-///
-/// We use `main` as a symbol in the arch crate's initialization routine to jump
-/// here. We guarantee no other symbol has the same name.
-///
-/// Note: this requires a global/uniqueness guarantee.
-/// See <https://github.com/tock/tock/issues/5250>.
-#[unsafe(no_mangle)]
-pub unsafe fn main() {
+/// Only called once, by the reset handler that `tock_entry!()` generates.
+unsafe extern "C" fn main() -> ! {
+    // The nRF52840DK may be started by a bootloader that points VTOR at its
+    // own vector table, so point it at Tock's before anything can fault or
+    // interrupts are enabled.
+    //
+    // ### Safety
+    //
+    // `get_vector_table_ptr()` from `tock_entry!()` returns the start of this
+    // kernel's complete vector table.
+    unsafe {
+        cortexm4::scb::set_vector_table_offset(get_vector_table_ptr());
+    }
+
     let (board_kernel, base_platform, chip, default_peripherals, mux_alarm) =
         nrf52840dk_lib::start();
 
@@ -142,5 +151,5 @@ pub unsafe fn main() {
         chip,
         Some(&platform.base.ipc),
         &main_loop_capability,
-    );
+    )
 }

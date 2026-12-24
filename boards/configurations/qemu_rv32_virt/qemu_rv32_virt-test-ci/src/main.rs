@@ -235,7 +235,7 @@ impl kernel::process::ProcessLoadingAsyncClient for Platform {
 
 /// Main function called after RAM initialized.
 #[no_mangle]
-pub unsafe fn main() {
+pub unsafe fn main() -> ! {
     let main_loop_capability = create_capability!(capabilities::MainLoopCapability);
 
     // We define an additional ePMP region to cover the flash. Writing the
@@ -717,5 +717,5 @@ pub unsafe fn main() {
         chip,
         Some(&platform.base.ipc),
         &main_loop_capability,
-    );
+    )
 }
