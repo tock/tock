@@ -99,6 +99,8 @@ impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> RainFallDriver<'a> for DFRobotRainFall<
             self.state.set(DeviceState::StartRainFall(hours));
             if let Err((e, buf)) = self.i2c.write(buffer, 2) {
                 self.buffer.replace(buf);
+                self.op.set(Operation::None);
+                self.state.set(DeviceState::Normal);
                 return Err(e.into());
             }
 
@@ -116,6 +118,7 @@ impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> I2CClient for DFRobotRainFall<'a, A, I>
                 Operation::None => (),
                 Operation::RainFall => {
                     self.op.set(Operation::None);
+                    self.state.set(DeviceState::Normal);
 
                     self.rainfall_client
                         .map(|client| client.callback(Err(i2c_err.into())));
@@ -150,6 +153,7 @@ impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> I2CClient for DFRobotRainFall<'a, A, I>
                     if let Err((e, buf)) = self.i2c.write(buffer, 1) {
                         self.buffer.replace(buf);
                         self.op.set(Operation::None);
+                        self.state.set(DeviceState::Normal);
 
                         self.rainfall_client
                             .map(|client| client.callback(Err(e.into())));
@@ -196,6 +200,7 @@ impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> AlarmClient for DFRobotRainFall<'a, A, 
                     if let Err((e, buf)) = self.i2c.read(buffer, 4) {
                         self.buffer.replace(buf);
                         self.op.set(Operation::None);
+                        self.state.set(DeviceState::Normal);
 
                         self.rainfall_client
                             .map(|client| client.callback(Err(e.into())));

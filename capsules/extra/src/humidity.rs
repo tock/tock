@@ -113,7 +113,13 @@ impl<'a, H: hil::sensors::HumidityDriver<'a>> HumiditySensor<'a, H> {
 
     fn call_driver(&self, command: HumidityCommand, _: usize) -> CommandReturn {
         match command {
-            HumidityCommand::ReadHumidity => self.driver.read_humidity().into(),
+            HumidityCommand::ReadHumidity => {
+                let ret = self.driver.read_humidity();
+                if ret.is_err() {
+                    self.busy.set(false);
+                }
+                ret.into()
+            }
             _ => CommandReturn::failure(ErrorCode::NOSUPPORT),
         }
     }
