@@ -16,8 +16,8 @@ pub enum RiscvThreadIdProvider {}
 // whether execution is in an interrupt service routine or not, which is what
 // this implementation checks for.
 //
-// The assembly (read `mhartid`, load the `_trap_handler_active` symbol address,
-// read a `usize`) is XLEN-agnostic, so the same code serves both rv32 and rv64.
+// The assembly (read `mhartid`, load the `trap_handler_active` symbol address,
+// read a `u8`) is XLEN-agnostic, so the same code serves both rv32 and rv64.
 #[cfg(riscv_bare_metal)]
 unsafe impl ThreadIdProvider for RiscvThreadIdProvider {
     /// Return the current thread ID, computed using the `mhartid` (hardware thread
@@ -25,7 +25,7 @@ unsafe impl ThreadIdProvider for RiscvThreadIdProvider {
     /// handler context.
     fn running_thread_id() -> usize {
         let hartid: usize;
-        let trap_handler_active_addr: *mut usize;
+        let trap_handler_active_addr: *mut u8;
 
         // # Safety
         //
@@ -36,8 +36,8 @@ unsafe impl ThreadIdProvider for RiscvThreadIdProvider {
                 "
     // Determine the hart id and save in the appropriate output register.
     csrr {hartid_reg}, mhartid    // hartid_reg = hartid
-    // Load the `_trap_handler_active` symbol address.
-    la {trap_handler_active_addr_reg}, _trap_handler_active // trap_handler_active_addr = &_trap_handler_active
+    // Load the `trap_handler_active` symbol address.
+    la {trap_handler_active_addr_reg}, trap_handler_active // trap_handler_active_addr = &trap_handler_active
                 ",
                 hartid_reg = out(reg) hartid,
                 trap_handler_active_addr_reg = out(reg) trap_handler_active_addr,
@@ -65,8 +65,8 @@ unsafe impl ThreadIdProvider for RiscvThreadIdProvider {
         //
         // # Safety
         //
-        // `hartid` * core::mem::size_of::<usize>() must fit into an `isize`. By
-        // allocating the `_trap_handler_active` array, the chip crate ensures
+        // `hartid` * core::mem::size_of::<u8>() must fit into an `isize`. By
+        // allocating the `trap_handler_active` array, the chip crate ensures
         // that this array can fit all hart IDs for all harts on the target
         // machine. The maximum size of any Rust allocation is `isize::MAX`
         // bytes, and as such, by allocating this array in the first place, the
