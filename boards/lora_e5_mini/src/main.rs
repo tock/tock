@@ -23,7 +23,6 @@ use kernel::platform::{KernelResources, SyscallDriverLookup};
 use kernel::utilities::single_thread_value::SingleThreadValue;
 use kernel::{create_capability, debug, static_init};
 use stm32wle5jc::chip_specs::Stm32wle5jcSpecs;
-use stm32wle5jc::clocks::msi::MSI_FREQUENCY_MHZ;
 use stm32wle5jc::gpio::{PinId, PortId};
 use stm32wle5jc::interrupt_service::Stm32wle5jcDefaultPeripherals;
 use stm32wle5jc::subghz_radio::SubGhzRadioVirtualGpio;
@@ -35,10 +34,13 @@ pub mod io;
 mod test;
 
 ///This platform's chip type:
-pub type ChipHw = stm32wle5jc::chip::Stm32wle5xx<
+pub type ChipHw = stm32wle5jc::chip::Stm32wlxx<
     'static,
     stm32wle5jc::interrupt_service::Stm32wle5jcDefaultPeripherals<'static>,
 >;
+
+/// Frequency of the system clock: MSI, with its frequency after a reset.
+const SYS_CLOCK_MHZ: u32 = 4;
 
 // Number of concurrent processes this platform supports.
 const NUM_PROCS: usize = 4;
@@ -46,8 +48,7 @@ const NUM_PROCS: usize = 4;
 type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
-type SchedulerTimerInUse =
-    cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<{ MSI_FREQUENCY_MHZ as u32 }>>;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<SYS_CLOCK_MHZ>>;
 
 /// Resources for when a board panics used by io.rs.
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
@@ -114,7 +115,7 @@ impl SyscallDriverLookup for LoraE5Mini {
 
 impl
     KernelResources<
-        stm32wle5jc::chip::Stm32wle5xx<
+        stm32wle5jc::chip::Stm32wlxx<
             'static,
             stm32wle5jc::interrupt_service::Stm32wle5jcDefaultPeripherals<'static>,
         >,
@@ -244,8 +245,8 @@ pub unsafe fn main() {
     let board_kernel = static_init!(kernel::Kernel, kernel::Kernel::new(processes.as_slice()));
 
     let chip = static_init!(
-        stm32wle5jc::chip::Stm32wle5xx<Stm32wle5jcDefaultPeripherals>,
-        stm32wle5jc::chip::Stm32wle5xx::new(peripherals)
+        stm32wle5jc::chip::Stm32wlxx<Stm32wle5jcDefaultPeripherals>,
+        stm32wle5jc::chip::Stm32wlxx::new(peripherals)
     );
     PANIC_RESOURCES.get().map(|resources| {
         resources.chip.put(chip);
@@ -366,7 +367,7 @@ pub unsafe fn main() {
     // LoRa
     //--------------------------------------------------------------------
     // reset lora module
-    base_peripherals.clocks.reset_subghzradio();
+    base_peripherals.clocks.reset_sub_radio();
 
     let lora_interrupt_pin = static_init!(
         stm32wle5jc::subghz_radio::SubGhzRadioVirtualGpio,
