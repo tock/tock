@@ -34,25 +34,31 @@
 /// orders accesses only between the CPU core which manages the DMA transaction
 /// and DMA peripherals.
 ///
-/// Calling [`acquire`](Self::acquire) or [`release`](Self::release) at the
-/// wrong time is not itself unsafe, but safety guarantees 1 and 2 only hold
-/// when they are called as described above. Code that relies on these
-/// guarantees for soundness (e.g., before creating a reference into a buffer
-/// previously written by DMA) is responsible for calling them in that order. In
-/// particular, the (necessarily `unsafe`) operation that starts a DMA operation
-/// must give the hardware an address derived from the same `buf` passed to
-/// `release`, and Rust code must not access `buf` between `release(buf)` and
-/// `acquire(buf)`.
+/// These fences do not synchronize with DMA hardware on their own. Safety
+/// guarantee 1 holds only together with an atomic store the program performs
+/// after the fence, and guarantee 2 only together with the program's
+/// observation that a DMA operation has completed.
+/// Calling [`acquire`](Self::acquire) or [`release`](Self::release) without
+/// these is not itself unsafe; the guarantees simply do not apply. Code that
+/// relies on the guarantees for soundness must establish their conditions,
+/// typically in the module that owns the peripheral's DMA control registers,
+/// as part of invariants anchored by its `unsafe` constructor.
 ///
-/// Ordinarily, we'd use the built-in [`core::sync::atomic::fence`] for this,
-/// but that explicitly cannot be used to establish synchronization among
-/// non-atomic accesses. Additionally, certain platforms require
-/// platform-specific instructions to synchronize memory: for instance, the
-/// RISC-V unprivileged spec (version 20250508) states that "\[n\]on-coherent
-/// DMA may need additional synchronization (such as cache flush or invalidate
-/// mechanisms); currently any such extra synchronization will be
-/// device-specific" [1]. Therefore, Tock uses a DMA-specific trait implemented
-/// by its target architecture and platform crates.
+/// Tock drivers currently start DMA operations and observe their completion
+/// using non-atomic volatile MMIO accesses (e.g., through `tock-registers`).
+/// Under Rust's current semantics, these do not establish the happens-before
+/// relationship that guarantees 1 and 2 require. This is a known gap until
+/// volatile atomic operations are available. In practice, current toolchains
+/// are not known to compile non-atomic volatile accesses used this way any
+/// differently from atomic ones.
+///
+/// Certain platforms require platform-specific instructions to synchronize
+/// memory with DMA: for instance, the RISC-V unprivileged spec (version
+/// 20250508) states that "\[n\]on-coherent DMA may need additional
+/// synchronization (such as cache flush or invalidate mechanisms); currently
+/// any such extra synchronization will be device-specific" [1]. Therefore, Tock
+/// uses a DMA-specific trait implemented by its target architecture and
+/// platform crates.
 ///
 /// [1]: https://docs.riscv.org/reference/isa/_attachments/riscv-unprivileged.pdf
 ///
@@ -67,21 +73,26 @@
 /// methods, accounting for reordering by the compiler, the CPU, and any
 /// non-coherent caches:
 ///
-/// 1. **Release:** As far as the compiler is concerned, `release(buf)` behaves
-///    like a call to opaque code that may read and write any part of `buf`
-///    and may retain a pointer derived from `buf`. In addition, every read of
-///    `buf` performed before the call completes before, and every write to
-///    `buf` performed before the call is visible to, any DMA operation
-///    initiated after `release(buf)` returns.
+/// 1. **Release:** If the program performs an atomic store that follows
+///    `release(buf)` in program order (for example, an MMIO store performed
+///    with inline assembly that starts a DMA operation, or a store that makes
+///    `buf` available to an already-running DMA engine), and has given the
+///    hardware `buf`'s provenance before or by that store, then every read of
+///    `buf` performed before the call happens before, and every write to
+///    `buf` performed before the call is visible to, every access to `buf`
+///    the DMA hardware makes after observing that store.
 ///
-/// 2. **Acquire:** As far as the compiler is concerned, `acquire(buf)` behaves
-///    like a call to opaque code that may read and write any part of `buf`,
-///    including through a pointer retained by an earlier `release(buf)`. In
-///    addition, if `acquire(buf)` is called after the program has observed
-///    that a DMA operation over `buf` has completed, then every access to
-///    `buf` performed after `acquire(buf)` returns is ordered after all
-///    accesses to `buf` by that operation: reads observe all of its writes,
-///    and writes are not overwritten by it.
+/// 2. **Acquire:** If the program has observed that a DMA operation over
+///    `buf` has completed, and `acquire(buf)` follows that observation in
+///    program order, then every access to `buf` performed after
+///    `acquire(buf)` returns happens after every access to `buf` by that DMA
+///    operation: reads observe all of its writes, and writes are not
+///    overwritten by it. The program may observe completion directly, through
+///    an atomic load of a value the hardware produces on completion (for
+///    example, an MMIO load performed with inline assembly), or indirectly,
+///    through a chain of synchronizing operations (for example, an interrupt
+///    handler that is delivered the completion interrupt and signals the
+///    kernel's main loop).
 ///
 /// 3. **Scope:** Guarantees 1 and 2 hold for every DMA operation that an
 ///    instance of the implementing type can be used with. An implementation may
@@ -90,37 +101,34 @@
 ///    only be used within that set (for example, if all constructors are
 ///    `unsafe` and pass this requirement to their callers).
 pub unsafe trait DmaFence: core::fmt::Debug + Send + Sync + Copy {
-    /// Hand `buf` off for a subsequent DMA operation.
+    /// Order prior accesses to `buf` before subsequent accesses by DMA
+    /// hardware.
     ///
-    /// Call this after the last access to `buf` and before the operation that
-    /// starts a DMA operation over `buf`.
+    /// Call this after the last access to `buf` and before the atomic store
+    /// that makes `buf` available to DMA hardware (for example, by starting a
+    /// DMA operation over it).
     ///
     /// # Implementation Requirements
     ///
     /// Implementations must uphold guarantee 1 (**Release**) of the trait's
-    /// `# Safety` section. In practice, this means passing a pointer derived
-    /// from `buf` as an input to an `asm!` block that does not specify the
-    /// `nomem`, `readonly`, or `pure` options; issuing a hardware barrier that
-    /// orders prior loads and stores before subsequent I/O accesses; and, on
-    /// platforms with non-coherent caches, writing back dirty cache lines
-    /// covering `buf` before returning.
+    /// `# Safety` section. This includes preventing the compiler and the CPU
+    /// from reordering prior accesses to `buf` past a subsequent atomic store
+    /// and, on platforms with non-coherent caches, writing back dirty cache
+    /// lines covering `buf` before returning.
     fn release<T>(self, buf: *mut [T]);
 
-    /// Take `buf` back after a completed DMA operation.
+    /// Order subsequent accesses to `buf` after a completed DMA operation.
     ///
-    /// Call this after observing that the DMA operation over `buf` has
-    /// completed, and before accessing `buf` or creating a reference to it.
-    /// Calling it earlier is not unsafe in itself, but guarantee 2 does not
-    /// hold in that case.
+    /// Call this after the program has observed that the DMA operation over
+    /// `buf` has completed (see guarantee 2), and before accessing `buf` or
+    /// creating a reference to it.
     ///
     /// # Implementation Requirements
     ///
     /// Implementations must uphold guarantee 2 (**Acquire**) of the trait's
-    /// `# Safety` section. In practice, this means passing a pointer derived
-    /// from `buf` as an input to an `asm!` block that does not specify the
-    /// `nomem`, `readonly`, or `pure` options; issuing a hardware barrier that
-    /// orders the prior completion observation before subsequent loads and
-    /// stores to `buf`; and, on platforms with non-coherent caches,
-    /// invalidating cache lines covering `buf` before returning.
+    /// `# Safety` section. This includes preventing the compiler and the CPU
+    /// from reordering subsequent accesses to `buf` before a prior atomic load
+    /// and, on platforms with non-coherent caches, invalidating cache lines
+    /// covering `buf` before returning.
     fn acquire<T>(self, buf: *mut [T]);
 }
