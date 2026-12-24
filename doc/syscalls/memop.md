@@ -126,3 +126,16 @@ memop(op_type: u32, argument: u32) -> [[ VARIES ]]
     **Argument 1** `as *const u8`: Address of the heap start.
 
     **Returns** `Result<(), ErrorCode>`: Always `Ok(())`.
+
+  * ### Operation type `12`: Make code read and execute only
+
+    **Description**: Make the start of the application's RAM read and execute
+    only, so the application can run code it copied there. An application can
+    only do this once.
+
+    **Argument 1** `as u32`: Size of the code in bytes.
+
+    **Returns** `Result<(), ErrorCode>`: `Ok(())` on success, `NOSUPPORT` if
+    the application was compiled for a fixed address, `ALREADY` if the
+    application already did this, `INVAL` if the size is zero or the code would
+    end past the application break, and `FAIL` otherwise.

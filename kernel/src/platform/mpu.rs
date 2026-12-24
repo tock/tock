@@ -273,6 +273,32 @@ pub unsafe trait MPU {
         config: &mut Self::MpuConfig,
     ) -> Result<(), ()>;
 
+    /// Allocates an MPU region for code at the start of app-owned memory.
+    ///
+    /// Moves the first `size` bytes of the MPU region for app-owned memory into
+    /// a new region. The app memory region then starts after the end of the
+    /// newly created region (mem_start + `size`).
+    ///
+    /// # Arguments
+    ///
+    /// - `size`:        size of the new region
+    /// - `permissions`: permissions for the new region
+    /// - `config`:      MPU region configuration
+    ///
+    /// # Return Value
+    ///
+    /// Returns an error if it is infeasible to allocate the MPU region, or if
+    /// the region for app-owned memory was never created. If an error is
+    /// returned no changes are made to the configuration.
+    fn allocate_app_code_region(
+        &self,
+        _size: usize,
+        _permissions: Permissions,
+        _config: &mut Self::MpuConfig,
+    ) -> Result<(), ()> {
+        Err(())
+    }
+
     /// Configures the MPU with the provided region configuration.
     ///
     /// An implementation must ensure that, after the MPU configuration has been

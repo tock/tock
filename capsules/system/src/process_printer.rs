@@ -178,7 +178,8 @@ impl ProcessPrinter for ProcessPrinterText {
             match (addresses.sram_stack_top, addresses.sram_stack_bottom) {
                 (Some(sram_stack_top), Some(sram_stack_bottom)) => {
                     let sram_stack_size = sram_stack_top - sram_stack_bottom;
-                    let sram_stack_allocated = sram_stack_top - addresses.sram_start;
+                    let sram_stack_allocated =
+                        sram_stack_top - addresses.sram_code_end.unwrap_or(addresses.sram_start);
 
                     let _ = bww.write_fmt(format_args!(
                         "\
@@ -201,13 +202,30 @@ impl ProcessPrinter for ProcessPrinterText {
         }
 
         if !bww.bytes_remaining() {
+            let _ = bww.write_fmt(format_args!(
+                "\
+                 \r\n  {:#010X} ┼───────────────────────────────────────────\
+                 \r\n             │ Unused",
+                addresses.sram_stack_bottom.unwrap_or(0),
+            ));
+
+            if let Some(sram_code_end) = addresses.sram_code_end {
+                let _ = bww.write_fmt(format_args!(
+                    "\
+                     \r\n  {:#010X} ┼───────────────────────────────────────────\
+                     \r\n             │ Code         {:6}",
+                    sram_code_end,
+                    sram_code_end - addresses.sram_start,
+                ));
+            }
+        }
+
+        if !bww.bytes_remaining() {
             let flash_protected_size = addresses.flash_non_protected_start - addresses.flash_start;
             let flash_app_size = addresses.flash_end - addresses.flash_non_protected_start;
 
             let _ = bww.write_fmt(format_args!(
                 "\
-                 \r\n  {:#010X} ┼───────────────────────────────────────────\
-                 \r\n             │ Unused\
                  \r\n  {:#010X} ┴───────────────────────────────────────────\
                  \r\n             .....\
                  \r\n  {:#010X} ┬─────────────────────────────────────────── F\
@@ -216,7 +234,6 @@ impl ProcessPrinter for ProcessPrinterText {
                  \r\n             │ Protected    {:6}                        S\
                  \r\n  {:#010X} ┴─────────────────────────────────────────── H\
                  \r\n",
-                addresses.sram_stack_bottom.unwrap_or(0),
                 addresses.sram_start,
                 addresses.flash_end,
                 flash_app_size,
