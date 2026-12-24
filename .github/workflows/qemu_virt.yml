@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           pipx install tockloader
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          pipx environment --value PIPX_BIN_DIR >> $GITHUB_PATH
 
       - name: Checkout libtock-c
         uses: actions/checkout@v7
