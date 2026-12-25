@@ -366,22 +366,23 @@ impl<
 
     fn check_queue(&self) {
         for appiter in self.apps.iter() {
-            let started_command = appiter.enter(|app, _| {
-                // If an app is already running let it complete
-                if self.processid.is_some() {
-                    return true;
-                }
-
-                // If this app has a pending command let's use it.
-                app.pending_run_app.take().is_some_and(|processid| {
-                    // Mark this driver as being in use.
-                    self.processid.set(processid);
-                    // Actually make the buzz happen.
-                    self.run() == Ok(())
-                })
-            });
-            if started_command {
+            // If an app is already running let it complete
+            if self.processid.is_some() {
                 break;
+            }
+
+            // If this app has a pending command let's use it.
+            if let Some(processid) = appiter.enter(|app, _| app.pending_run_app.take()) {
+                // Mark this driver as being in use.
+                self.processid.set(processid);
+                // Actually make the buzz happen.
+                if let Err(e) = self.run() {
+                    self.aes.disable();
+                    self.processid.clear();
+                    let _ = self.apps.enter(processid, |_, kernel_data| {
+                        kernel_data.schedule_upcall(0, (e as usize, 0, 0))
+                    });
+                }
             }
         }
     }
@@ -499,21 +500,18 @@ impl<
                             self.data_copied.set(copied_data + static_buffer_len);
 
                             if let Some(op) = app.aes_operation.as_ref() {
-                                if self
-                                    .calculate_output(
-                                        op,
-                                        app.aoff.get(),
-                                        app.moff.get(),
-                                        app.mlen.get(),
-                                        app.mic_len.get(),
-                                        app.confidential.get(),
-                                    )
-                                    .is_err()
-                                {
+                                if let Err(e) = self.calculate_output(
+                                    op,
+                                    app.aoff.get(),
+                                    app.moff.get(),
+                                    app.mlen.get(),
+                                    app.mic_len.get(),
+                                    app.confidential.get(),
+                                ) {
                                     // Error, clear the processid and data
                                     self.aes.disable();
                                     self.processid.clear();
-                                    self.check_queue();
+                                    let _ = kernel_data.schedule_upcall(0, (e as usize, 0, 0));
                                     return;
                                 }
                             }
