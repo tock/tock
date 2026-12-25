@@ -20,7 +20,7 @@ use kernel::deferred_call::DeferredCall;
 use kernel::platform::chip::Chip;
 use kernel::process::ProcessId;
 use kernel::process::StoppedExecutingReason;
-use kernel::scheduler::{Scheduler, SchedulingDecision};
+use kernel::scheduler::{Scheduler, SchedulingDecision, Timeslice};
 use kernel::utilities::cells::OptionalCell;
 
 /// Priority scheduler based on the order of processes in the `PROCESSES` array.
@@ -54,7 +54,7 @@ impl<C: Chip, CAP: ProcessManagementCapability> Scheduler<C> for PrioritySched<C
         self.running.insert(next);
 
         next.map_or(SchedulingDecision::TrySleep, |next| {
-            SchedulingDecision::RunProcess((next.1, None))
+            SchedulingDecision::RunProcess(next.1, Timeslice::Cooperative)
         })
     }
 

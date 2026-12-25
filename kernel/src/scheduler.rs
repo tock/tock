@@ -9,7 +9,19 @@ use crate::platform::chip::Chip;
 use crate::process::ProcessId;
 use crate::process::StoppedExecutingReason;
 
-use core::num::NonZeroU32;
+/// A timeslice granted to a process for a single scheduling turn.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Timeslice {
+    /// Run the process cooperatively (i.e. without preemption).
+    Cooperative,
+
+    /// Preempt the process after this many microseconds.
+    ///
+    /// If this is too short for the kernel to run the process (including zero),
+    /// the process does not execute. The kernel still calls
+    /// [`Scheduler::result`] with [`StoppedExecutingReason::TimesliceExpired`].
+    Preemptive(u32),
+}
 
 /// Trait which any scheduler must implement.
 pub trait Scheduler<C: Chip> {
@@ -20,15 +32,17 @@ pub trait Scheduler<C: Chip> {
     /// the chip enter sleep mode.
     ///
     /// If the scheduler selects a process to run it must provide its `ProcessId`
-    /// and an optional timeslice length in microseconds to provide to that
-    /// process. If the timeslice is `None`, the process will be run
-    /// cooperatively (i.e. without preemption). Otherwise the process will run
-    /// with a timeslice set to the specified length.
+    /// and the [`Timeslice`] to provide to that process. A scheduler can choose
+    /// between cooperative and preemptive execution for each decision.
     fn next(&self) -> SchedulingDecision;
 
     /// Inform the scheduler of why the last process stopped executing, and how
     /// long it executed for. Notably, `execution_time_us` will be `None`
-    /// if the the scheduler requested this process be run cooperatively.
+    /// if and only if the scheduler requested this process be run
+    /// cooperatively.
+    ///
+    /// The kernel calls this once for every [`SchedulingDecision::RunProcess`]
+    /// that names a valid process, even if the process did not execute.
     fn result(&self, result: StoppedExecutingReason, execution_time_us: Option<u32>);
 
     /// Tell the scheduler to execute kernel work such as interrupt bottom
@@ -86,9 +100,7 @@ pub trait Scheduler<C: Chip> {
 #[derive(Copy, Clone)]
 pub enum SchedulingDecision {
     /// Tell the kernel to run the specified process with the passed timeslice.
-    /// If `None` is passed as a timeslice, the process will be run
-    /// cooperatively.
-    RunProcess((ProcessId, Option<NonZeroU32>)),
+    RunProcess(ProcessId, Timeslice),
 
     /// Tell the kernel to go to sleep. Notably, if the scheduler asks the
     /// kernel to sleep when kernel tasks are ready, the kernel will not sleep,
