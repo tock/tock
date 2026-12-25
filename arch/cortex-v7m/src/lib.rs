@@ -6,6 +6,13 @@
 
 #![no_std]
 
+pub mod mpu {
+    /// The v7m MPU implements the type extension feature for regions, so set
+    /// `IMPL_TYPE_EXTENSION` to `true`.
+    pub type MPU<const NUM_REGIONS: usize, const MIN_REGION_SIZE: usize> =
+        cortexm::mpu::MPU<NUM_REGIONS, MIN_REGION_SIZE, true>;
+}
+
 /// ARMv7-M systick handler function.
 ///
 /// For documentation of this function, please see
