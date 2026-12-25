@@ -39,7 +39,7 @@ use kernel::utilities::cells::OptionalCell;
 use kernel::utilities::leasable_buffer::SubSliceMut;
 pub use nrf5x_unsafe::aes::AesEcbRegisters;
 pub use nrf5x_unsafe::aes::AesEcbRegistersManager;
-use tock_registers_v0::interfaces::{Readable, Writeable};
+use tock_registers_v0::interfaces::Writeable;
 
 const KEY_START: usize = 0;
 const PLAINTEXT_START: usize = 16;
@@ -174,12 +174,7 @@ impl AesECB<'_> {
     pub fn handle_interrupt(&self) {
         self.disable_interrupts();
 
-        if self
-            .registers
-            .registers
-            .event_endecb
-            .is_set(nrf5x_unsafe::aes::Event::READY)
-        {
+        if self.registers.ecb_ended() {
             // Recover the ECB data buffer from the DMA manager.
             if let Some(ecb_data) = self.registers.finish_ecb_dma() {
                 self.ecb_data.replace(ecb_data);
@@ -281,7 +276,9 @@ impl<'a> kernel::hil::symmetric_encryption::AES<'a, AES128> for AesECB<'a> {
     fn enable(&self) {}
 
     fn disable(&self) {
-        self.registers.finish_ecb_dma();
+        if let Some(ecb_data) = self.registers.finish_ecb_dma() {
+            self.ecb_data.replace(ecb_data);
+        }
         self.disable_interrupts();
     }
 

@@ -1179,7 +1179,7 @@ dependencies = [
 name = "nrf5x-unsafe"
 version = "0.2.4-dev"
 dependencies = [
- "cortexm4f",
+ "cortexm",
  "kernel",
  "tock-registers 0.11.0",
 ]

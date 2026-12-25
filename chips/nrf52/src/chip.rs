@@ -135,7 +135,11 @@ impl<'a> Nrf52DefaultPeripherals<'a> {
     /// - There must not be any other code that accesses the DMA buffer and
     ///   length registers of the DMA-enabled peripherals.
     pub unsafe fn new(ficr: &'a crate::ficr::Ficr, aes_ecb_buffer: &'static mut [u8; 48]) -> Self {
-        // SAFETY: See function-level doc.
+        // SAFETY: Uniqueness and exclusive register access: see function-level
+        // doc. Fence requirements: nRF52 chips have an ARM Cortex-M4 or
+        // Cortex-M4F (ARMv7-M) core with no data cache, and EasyDMA accesses
+        // the same RAM as the CPU, which meets the requirements of
+        // `CortexMDmaFence::new`.
         let aes_registers = unsafe { crate::aes::AesEcbRegistersManager::new(AESECB_BASE) };
 
         // SAFETY: See function-level doc.
