@@ -7,7 +7,7 @@
 use kernel::utilities::StaticRef;
 use kernel::utilities::cells::MapCell;
 use kernel::utilities::dma_slice::DmaSliceMut;
-use tock_registers_v0::interfaces::Writeable;
+use tock_registers_v0::interfaces::{Readable, Writeable};
 use tock_registers_v0::registers::{ReadWrite, WriteOnly};
 use tock_registers_v0::{register_bitfields, register_structs};
 
@@ -23,10 +23,10 @@ register_structs! {
         (0x008 => _reserved1),
         /// ECB block encrypt complete
         /// - Address: 0x100 - 0x104
-        (0x100 => pub event_endecb: ReadWrite<u32, Event::Register>),
+        (0x100 => event_endecb: ReadWrite<u32, Event::Register>),
         /// ECB block encrypt aborted because of a STOPECB task or due to an error
         /// - Address: 0x104 - 0x108
-        (0x104 => pub event_errorecb: ReadWrite<u32, Event::Register>),
+        (0x104 => event_errorecb: ReadWrite<u32, Event::Register>),
         /// Reserved
         (0x108 => _reserved2),
         /// Enable interrupt
@@ -86,11 +86,15 @@ impl AesEcbRegistersManager {
     ///
     /// # Safety
     ///
-    /// This controls DMA hardware. As such, it must be unique. This requires:
+    /// This controls DMA hardware. As such, it must be unique, and the
+    /// fence it uses must be appropriate for the chip. This requires:
     ///
     /// - This constructor must be called at most once.
-    /// - There must not be any other code that accesses the DMA buffer and
-    ///   length registers.
+    /// - There must not be any other code that accesses the ECB task, event,
+    ///   or DMA pointer registers.
+    /// - The chip must meet the requirements of
+    ///   [`CortexMDmaFence::new`](cortexm::dma_fence::CortexMDmaFence::new)
+    ///   for the memory the ECB peripheral accesses through DMA.
     pub unsafe fn new(regs: StaticRef<AesEcbRegisters>) -> Self {
         Self {
             registers: regs,
@@ -112,12 +116,10 @@ impl AesEcbRegistersManager {
             return Err(());
         }
 
-        // To create a DmaFence we must trust the implementation.
-        //
-        // # Safety
-        //
-        // The architecture-provided version is correct for the nRF52.
-        let fence = unsafe { cortexm4f::dma_fence::CortexMDmaFence::new() };
+        // SAFETY: The caller of `new` guaranteed that this chip meets the
+        // requirements of `CortexMDmaFence::new` for the memory the ECB
+        // peripheral accesses through DMA (see the Safety section of `new`).
+        let fence = unsafe { cortexm::dma_fence::CortexMDmaFence::new() };
 
         // Create DmaSubSliceMut for the ECB data buffer. This ensures that we
         // can soundly share it with the DMA hardware.
@@ -134,32 +136,66 @@ impl AesEcbRegistersManager {
         // Save the DmaSubSliceMut while the DMA operation executes.
         self.dma_buf.replace(ecb_dma_slice);
 
-        // Clear the end event and start the ECB task.
+        // Clear the end and error events and start the ECB task. Clearing
+        // both events here ensures that `finish_ecb_dma` only observes events
+        // raised by this operation.
         self.registers.event_endecb.write(Event::READY::CLEAR);
+        self.registers.event_errorecb.write(Event::READY::CLEAR);
         self.registers.task_startecb.write(Task::ENABLE::SET);
 
         Ok(())
     }
 
+    /// Whether the ECB operation started by `start_ecb_dma` has completed.
+    pub fn ecb_ended(&self) -> bool {
+        self.registers.event_endecb.is_set(Event::READY)
+    }
+
+    /// Recover the DMA buffer, stopping any ECB operation still in progress.
+    ///
+    /// If the ECB operation started by [`start_ecb_dma`](Self::start_ecb_dma)
+    /// has not completed, this triggers the STOPECB task and busy-waits until
+    /// the hardware reports that the operation has either completed (ENDECB)
+    /// or been aborted (ERRORECB). Every started ECB operation ends in one of
+    /// these two events (it completes, is rejected, or is aborted by STOPECB or
+    /// by an AES core conflict), so this wait terminates.
+    ///
+    /// Returns `None` if no DMA operation is pending.
     pub fn finish_ecb_dma(&self) -> Option<&'static mut [u8]> {
-        // Clear the end event before releasing the buffer.
+        let dma_slice = self.dma_buf.take()?;
+
+        if !self.ecb_ended() {
+            self.registers.task_stopecb.write(Task::ENABLE::SET);
+            while !self.registers.event_endecb.is_set(Event::READY)
+                && !self.registers.event_errorecb.is_set(Event::READY)
+            {}
+        }
+
         self.registers.event_endecb.write(Event::READY::CLEAR);
+        self.registers.event_errorecb.write(Event::READY::CLEAR);
 
-        self.dma_buf.take().map(|dma_slice| {
-            // To create a DmaFence we must trust the implementation.
-            //
-            // # Safety
-            //
-            // The architecture-provided version is correct for the nRF52.
-            let fence = unsafe { cortexm4f::dma_fence::CortexMDmaFence::new() };
+        // SAFETY: The caller of `new` guaranteed that this chip meets the
+        // requirements of `CortexMDmaFence::new` for the memory the ECB
+        // peripheral accesses through DMA (see the Safety section of `new`).
+        let fence = unsafe { cortexm::dma_fence::CortexMDmaFence::new() };
 
-            // # Safety
-            //
-            // We must ensure that the DMA hardware no longer has any access to
-            // this buffer. We ensure that by clearing `event_endecb` above;
-            // the hardware sets this event only after completing the operation.
-            unsafe { dma_slice.take(fence) }
-        })
+        // SAFETY: `take` requires that the DMA operation over this buffer has
+        // completed and that the hardware no longer accesses it.
+        // - ECB DMA operations over this buffer are only started by
+        //   `start_ecb_dma`, which is the only code that writes the DMA pointer
+        //   and start task registers (see the Safety section of `new`).
+        // - `start_ecb_dma` cleared both ENDECB and ERRORECB before starting
+        //   the operation, and no other code writes these registers, so the
+        //   ENDECB or ERRORECB event observed above was raised by that
+        //   operation. After either event, the ECB peripheral no longer
+        //   accesses the buffer: "The EasyDMA will have finished accessing the
+        //   Data RAM when the ENDECB or ERRORECB is generated" (nRF52 Product
+        //   Specification, ECB).
+        // - That observation precedes the acquire fence in `take` in program
+        //   order, as required by guarantee 2 (**Acquire**) of `DmaFence`. The
+        //   event loads are non-atomic volatile accesses; see the known gap
+        //   documented on `DmaFence`.
+        Some(unsafe { dma_slice.take(fence) })
     }
 
     pub fn dma_pending(&self) -> bool {
