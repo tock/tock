@@ -44,6 +44,8 @@ use kernel::utilities::registers::{FieldValue, ReadWrite, register_bitfields};
 const PPI_BASE: StaticRef<PpiRegisters> =
     unsafe { StaticRef::new(0x4001F000 as *const PpiRegisters) };
 
+// Note the reserved word at 0x50C: the channel endpoint array starts at
+// 0x510, not immediately after CHENCLR.
 #[repr(C)]
 struct PpiRegisters {
     tasks_chg0_en: ReadWrite<u32, Control::Register>,
@@ -62,6 +64,7 @@ struct PpiRegisters {
     chen: ReadWrite<u32, Channel::Register>,
     chenset: ReadWrite<u32, Channel::Register>,
     chenclr: ReadWrite<u32, Channel::Register>,
+    _reserved2: u32,
     ch0_eep: ReadWrite<u32, EventEndPoint::Register>,
     ch0_tep: ReadWrite<u32, TaskEndPoint::Register>,
     ch1_eep: ReadWrite<u32, EventEndPoint::Register>,
@@ -102,9 +105,9 @@ struct PpiRegisters {
     ch18_tep: ReadWrite<u32, TaskEndPoint::Register>,
     ch19_eep: ReadWrite<u32, EventEndPoint::Register>,
     ch19_tep: ReadWrite<u32, TaskEndPoint::Register>,
-    _reserved2: [u32; 148],
+    _reserved3: [u32; 148],
     chg: [ReadWrite<u32, Channel::Register>; 6],
-    _reserved3: [u32; 62],
+    _reserved4: [u32; 62],
     fork_tep: [ReadWrite<u32, TaskEndPoint::Register>; 32],
 }
 
