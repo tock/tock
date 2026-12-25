@@ -393,11 +393,11 @@ unsafe impl MPU for PagingMPU<'_> {
                 pages: pages_alloc_requested,
             });
 
-            let last_page = page_index + pages_alloc_requested;
+            let one_past_last_page_index = page_index + pages_alloc_requested;
 
             let mut sram_page_table = self.pt.borrow_mut();
 
-            for current_page in page_index..=last_page {
+            for current_page in page_index..one_past_last_page_index {
                 sram_page_table[current_page] =
                     PTEntry::new(sram_page_table[current_page].address(), pages_attr);
                 config.num_regions += 1;
@@ -417,12 +417,14 @@ unsafe impl MPU for PagingMPU<'_> {
     fn remove_memory_region(&self, region: Region, config: &mut Self::MpuConfig) -> Result<(), ()> {
         unsafe {
             let start_page = calc_page_index(region.start_address() as usize);
-            let last_page = start_page + calc_alloc_pages(region.size());
+            let one_past_last_page_index = start_page + calc_alloc_pages(region.size());
 
             // Find the region that is used
             let index = config.page_information.alloc_regions.iter().position(|r| {
                 if let Some(r) = r {
-                    if r.start_index_page == start_page && r.pages == last_page - start_page {
+                    if r.start_index_page == start_page
+                        && r.pages == one_past_last_page_index - start_page
+                    {
                         return true;
                     }
                 }
@@ -439,7 +441,7 @@ unsafe impl MPU for PagingMPU<'_> {
 
             // Update the page table to remove the region
             let mut sram_page_table = self.pt.borrow_mut();
-            for page_index in start_page..=last_page {
+            for page_index in start_page..one_past_last_page_index {
                 // Reset using the same Address but modify flags
                 let mut sram_page_table_flags = LocalRegisterCopy::new(0);
                 sram_page_table_flags.write(PTFLAGS::P::SET);
@@ -535,9 +537,9 @@ unsafe impl MPU for PagingMPU<'_> {
                 pages: calc_alloc_pages(aligned_app_mem_size),
             });
 
-            let last_page = start_mem_page + calc_alloc_pages(aligned_app_mem_size);
+            let one_past_last_page_index = start_mem_page + calc_alloc_pages(aligned_app_mem_size);
             let mut sram_page_table = self.pt.borrow_mut();
-            for page_index in start_mem_page..=last_page {
+            for page_index in start_mem_page..one_past_last_page_index {
                 // Reset
                 sram_page_table[page_index] =
                     PTEntry::new(sram_page_table[page_index].address(), pages_attr);
@@ -572,7 +574,8 @@ unsafe impl MPU for PagingMPU<'_> {
         // we have moved from the last page app currently owns
         let last_page_currently =
             config.page_information.get_ram() + config.page_information.ram_pages - 1;
-        let num_of_ram_pages = page_in_app_break - config.page_information.get_ram();
+        let num_of_ram_pages =
+            calc_alloc_pages(app_memory_break as usize) - config.page_information.get_ram();
 
         // Check for boundaries on last page we had assigned as well as it doesn't pass
         // user request to a kernel owned page
@@ -606,8 +609,8 @@ unsafe impl MPU for PagingMPU<'_> {
                 let mut sram_page_table = self.pt.borrow_mut();
                 for r in current_config.alloc_regions.iter().flatten() {
                     let init_region_page = r.start_index_page;
-                    let last_region_page = init_region_page + r.pages;
-                    for page_index in init_region_page..=last_region_page {
+                    let one_past_last_page_index = init_region_page + r.pages;
+                    for page_index in init_region_page..one_past_last_page_index {
                         // Reset using the same Address setting flags
                         sram_page_table[page_index] =
                             PTEntry::new(sram_page_table[page_index].address(), r.flags_clear);
@@ -626,8 +629,8 @@ unsafe impl MPU for PagingMPU<'_> {
                 let mut sram_page_table = self.pt.borrow_mut();
                 for r in app_config.alloc_regions.iter().flatten() {
                     let init_region_page = r.start_index_page;
-                    let last_region_page = init_region_page + r.pages;
-                    for page_index in init_region_page..=last_region_page {
+                    let one_past_last_page_index = init_region_page + r.pages;
+                    for page_index in init_region_page..one_past_last_page_index {
                         // Reset using the same Address setting flags
                         sram_page_table[page_index] =
                             PTEntry::new(sram_page_table[page_index].address(), r.flags_set);
@@ -636,6 +639,124 @@ unsafe impl MPU for PagingMPU<'_> {
                 // Moving to a single operation so it can refresh TLB's at the same time
                 tlb::flush_all();
             }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const US_BIT: u32 = 1 << 2;
+
+    // Runs `test` with a fresh MPU. Needs no CPU register access.
+    fn with_mpu(test: impl FnOnce(&PagingMPU, &mut MemoryProtectionConfig)) {
+        let mut pd: PD = [PDEntry(0); MAX_PTE_ENTRY];
+        let mut pt: PT = [PTEntry(0); MAX_PTE_ENTRY];
+        let mpu = unsafe { PagingMPU::new(&mut pd, 0x1000, &mut pt, 0x2000) };
+        unsafe { mpu.initialize_page_tables() };
+        let mut config = MemoryProtectionConfig::new();
+        test(&mpu, &mut config);
+    }
+
+    // Checks that exactly the pages in `expected` have the user bit set.
+    fn assert_user_pages(mpu: &PagingMPU, expected: core::ops::Range<usize>) {
+        unsafe {
+            mpu.iterate_pt(|n, entry| {
+                let is_user = entry.0 & US_BIT != 0;
+                assert_eq!(is_user, expected.contains(&n), "user bit of page {n:#x}");
+            })
+        };
+    }
+
+    #[test]
+    fn allocate_region_maps_only_requested_pages() {
+        for pages in 1..=4 {
+            with_mpu(|mpu, config| {
+                let start = 0x10_0000;
+                let size = pages * PAGE_SIZE_4K;
+                let region = mpu
+                    .allocate_region(
+                        start as *const u8,
+                        size,
+                        size,
+                        Permissions::ReadWriteOnly,
+                        config,
+                    )
+                    .unwrap();
+                assert_eq!(region.size(), size);
+                let first = calc_page_index(start);
+                assert_user_pages(mpu, first..first + pages);
+            });
+        }
+    }
+
+    #[test]
+    fn allocate_app_memory_region_keeps_kernel_page_private() {
+        with_mpu(|mpu, config| {
+            let start = 0x20_0000;
+            let (ram_start, total) = mpu
+                .allocate_app_memory_region(
+                    start as *const u8,
+                    0x20_0000,
+                    36 + 1500,
+                    36,
+                    1500,
+                    Permissions::ReadWriteOnly,
+                    config,
+                )
+                .unwrap();
+            assert_eq!(ram_start as usize, start);
+            assert_eq!(total, 2 * PAGE_SIZE_4K);
+            // Page 0 is process RAM. Page 1 holds the grants.
+            let first = calc_page_index(start);
+            assert_user_pages(mpu, first..first + 1);
+        });
+    }
+
+    #[test]
+    fn update_app_memory_region_maps_page_of_unaligned_break() {
+        with_mpu(|mpu, config| {
+            let start = 0x20_0000;
+            let (_, total) = mpu
+                .allocate_app_memory_region(
+                    start as *const u8,
+                    0x20_0000,
+                    3 * PAGE_SIZE_4K,
+                    36,
+                    1500,
+                    Permissions::ReadWriteOnly,
+                    config,
+                )
+                .unwrap();
+            assert_eq!(total, 4 * PAGE_SIZE_4K);
+            let kernel_break = (start + total - 1500) as *const u8;
+            let ram_pages = |config: &MemoryProtectionConfig| {
+                let info = &config.page_information;
+                info.alloc_regions[info.app_ram_region].unwrap().pages
+            };
+
+            // The break is inside the second page, so the process needs two pages.
+            let app_break = (start + PAGE_SIZE_4K + 904) as *const u8;
+            mpu.update_app_memory_region(
+                app_break,
+                kernel_break,
+                Permissions::ReadWriteOnly,
+                config,
+            )
+            .unwrap();
+            assert_eq!(ram_pages(config), 2);
+
+            // A break on a page boundary needs exactly the pages below it.
+            let app_break = (start + 2 * PAGE_SIZE_4K) as *const u8;
+            mpu.update_app_memory_region(
+                app_break,
+                kernel_break,
+                Permissions::ReadWriteOnly,
+                config,
+            )
+            .unwrap();
+            assert_eq!(ram_pages(config), 2);
         });
     }
 }
