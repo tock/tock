@@ -23,8 +23,8 @@ mod checker_credentials_not_required;
 pub const NUM_PROCS: usize = 4;
 
 // How should the kernel respond when a process faults.
-const FAULT_RESPONSE: capsules_system::process_policies::PanicFaultPolicy =
-    capsules_system::process_policies::PanicFaultPolicy {};
+const FAULT_RESPONSE: capsules_system::process_policies::StopWithDebugFaultPolicy =
+    capsules_system::process_policies::StopWithDebugFaultPolicy {};
 
 // How many credential verifying keys the kernel supports.
 const NUM_CREDENTIAL_KEYS: usize = 1;

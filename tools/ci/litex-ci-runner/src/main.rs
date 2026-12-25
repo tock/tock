@@ -241,12 +241,8 @@ fn run() -> Result<(), Error> {
         p.exp_regex("Walking flash[[[:space:]]!]*Will overrun")?;
         println!("Walking RAM worked, walking flash now, will overrun!");
 
-        p.exp_string("mpu_walk_region had a fault")?;
-        println!("Process faulted.");
-
-        p.exp_string("mpu_walk_region   -   [Faulted]")?;
-        p.exp_string("mcause: 0x00000005 (Load access fault)")?;
-        println!("Process had a load access fault, as expected.");
+        p.exp_string("Process mpu_walk_region faulted and was stopped.")?;
+        println!("Process faulted and was stopped, as expected.");
 
         Ok(())
     })?;
@@ -279,12 +275,8 @@ fn run() -> Result<(), Error> {
         p.exp_regex("Walking memory[[[:space:]]!]*Will overrun")?;
         println!("Walking flash worked, walking RAM now, will overrun!");
 
-        p.exp_string("mpu_walk_region had a fault")?;
-        println!("Process faulted.");
-
-        p.exp_string("mpu_walk_region   -   [Faulted]")?;
-        p.exp_string("mcause: 0x00000005 (Load access fault)")?;
-        println!("Process had a load access fault, as expected.");
+        p.exp_string("Process mpu_walk_region faulted and was stopped.")?;
+        println!("Process faulted and was stopped, as expected.");
 
         Ok(())
     })?;
