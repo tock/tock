@@ -106,7 +106,7 @@ register_structs! {
         (0x5AC => ch19_tep: ReadWrite<u32, TaskEndPoint::Register>),
         (0x5B0 => _reserved2),
         (0x800 => chg: [ReadWrite<u32, Channel::Register>; 6]),
-        (0x81C => _reserved3),
+        (0x818 => _reserved3),
         (0x910 => fork_tep: [ReadWrite<u32, TaskEndPoint::Register>; 32]),
         (0x990 => @END),
     }
