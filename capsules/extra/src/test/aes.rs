@@ -568,6 +568,115 @@ impl<'a, A: AES<'a, AES128> + AESECB> hil::symmetric_encryption::Client<'a>
     }
 }
 
+/// Test that disabling the AES hardware while an ECB operation is in flight
+/// leaves the driver usable.
+///
+/// This starts an ECB encryption, immediately calls `disable()`, and then
+/// runs a second ECB encryption whose result is checked. A driver that does
+/// not stop the hardware and recover its internal state on `disable()` will
+/// not complete the second operation, and the test will not finish.
+///
+/// The AES HIL has no way to return the buffers of an operation cancelled by
+/// `disable()`, so the buffers passed to the cancelled operation are not
+/// recovered.
+pub struct TestAes128EcbDisableInFlight<'a, A: 'a> {
+    aes: &'a A,
+
+    key: TakeCell<'a, [u8]>,
+    cancelled_source: TakeCell<'static, [u8]>,
+    cancelled_data: TakeCell<'static, [u8]>,
+    source: TakeCell<'static, [u8]>,
+    data: TakeCell<'static, [u8]>,
+
+    client: OptionalCell<&'static dyn CapsuleTestClient>,
+}
+
+impl<'a, A: AES<'a, AES128> + AESECB> TestAes128EcbDisableInFlight<'a, A> {
+    pub fn new(
+        aes: &'a A,
+        key: &'a mut [u8],
+        cancelled_source: &'static mut [u8],
+        cancelled_data: &'static mut [u8],
+        source: &'static mut [u8],
+        data: &'static mut [u8],
+    ) -> Self {
+        TestAes128EcbDisableInFlight {
+            aes,
+
+            key: TakeCell::new(key),
+            cancelled_source: TakeCell::new(cancelled_source),
+            cancelled_data: TakeCell::new(cancelled_data),
+            source: TakeCell::new(source),
+            data: TakeCell::new(data),
+
+            client: OptionalCell::empty(),
+        }
+    }
+
+    /// Enable the hardware in ECB encryption mode and load the test key.
+    fn configure(&self) {
+        self.aes.enable();
+        self.aes.set_mode_aesecb(true).unwrap();
+        self.key.map(|key| {
+            key.copy_from_slice(&KEY);
+            assert_eq!(self.aes.set_key(key), Ok(()));
+        });
+        self.aes.start_message();
+    }
+
+    /// Start an ECB encryption of `PTXT` from `source` into `data`.
+    fn start(&self, source: &TakeCell<'static, [u8]>, data: &TakeCell<'static, [u8]>) {
+        source.map(|source| source.copy_from_slice(&PTXT));
+        if let Some((result, _, _)) = self.aes.crypt(
+            source.take(),
+            data.take().unwrap(),
+            DATA_OFFSET,
+            DATA_OFFSET + DATA_LEN,
+        ) {
+            panic!("crypt() failed: {:?}", result);
+        }
+    }
+
+    pub fn run(&self) {
+        // Start an operation and cancel it while it is in flight.
+        self.configure();
+        self.start(&self.cancelled_source, &self.cancelled_data);
+        self.aes.disable();
+
+        // The driver must still be able to complete a new operation.
+        self.configure();
+        self.start(&self.source, &self.data);
+    }
+}
+
+impl<'a, A: AES<'a, AES128> + AESECB> CapsuleTest for TestAes128EcbDisableInFlight<'a, A> {
+    fn set_client(&self, client: &'static dyn CapsuleTestClient) {
+        self.client.set(client);
+    }
+}
+
+impl<'a, A: AES<'a, AES128> + AESECB> hil::symmetric_encryption::Client<'a>
+    for TestAes128EcbDisableInFlight<'a, A>
+{
+    fn crypt_done(&'a self, source: Option<&'static mut [u8]>, dest: &'static mut [u8]) {
+        self.source.put(source);
+        self.data.replace(dest);
+
+        if self.data.map_or(false, |data| {
+            data[DATA_OFFSET..DATA_OFFSET + DATA_LEN] == CTXT_ECB
+        }) {
+            debug!("aes_test passed (ECB disable in flight)");
+        } else {
+            panic!("aes_test failed: (ECB disable in flight)");
+        }
+        self.aes.disable();
+
+        self.client.map(|client| {
+            client.done(Ok(()));
+        });
+    }
+}
+
 #[rustfmt::skip]
 const KEY: [u8; AES128_KEY_SIZE] = [
     0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
