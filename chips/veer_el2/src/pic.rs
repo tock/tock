@@ -6,20 +6,11 @@
 /* Currently no peripheral that would generate interrupts is defined in the reference
 testbench for VeeR EL2, so the Pic is not expected to handle any interrupts. */
 
-use core::sync::atomic::{AtomicU32, Ordering};
 use kernel::utilities::StaticRef;
 use riscv_csr::csr::ReadWriteRiscvCsr;
 use tock_registers_v0::interfaces::{Readable, Writeable};
 use tock_registers_v0::registers::ReadWrite;
 use tock_registers_v0::{register_bitfields, register_structs};
-
-/// Bitmap data structure to hold the interrupt number of pending interrupts.
-///
-/// `INTERRUPT_BITMAPS[i]` holds interrupt numbers `[i*32, i*32+32)`. Interrupt
-/// numbers are claim IDs from `next_pending()`, which are 1-based (0 means no
-/// interrupt), so bit 0 of `INTERRUPT_BITMAPS[0]` is never set.
-static INTERRUPT_BITMAPS: [AtomicU32; 3] =
-    [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
 
 register_structs! {
     pub PicRegisters {
@@ -180,33 +171,6 @@ impl Pic {
         }
     }
 
-    /// Save the current interrupt to be handled later
-    /// This will save the interrupt at index internally to be handled later.
-    /// Interrupts must be disabled before this is called.
-    /// Saved interrupts can be retrieved by calling `get_saved_interrupts()`.
-    /// Saved interrupts are cleared when `'complete()` is called.
-    pub fn save_interrupt(&self, index: u32) {
-        assert!(index < 96, "Unsupported index {}", index);
-        let bitmap = &INTERRUPT_BITMAPS[(index / 32) as usize];
-        bitmap.store(
-            bitmap.load(Ordering::Relaxed) | 1 << (index % 32),
-            Ordering::Relaxed,
-        );
-    }
-
-    /// The `next_pending()` function will only return enabled interrupts.
-    /// This function will return a pending interrupt that has been disabled by
-    /// `save_interrupt()`.
-    pub fn get_saved_interrupts(&self) -> Option<u32> {
-        for (i, bitmap) in INTERRUPT_BITMAPS.iter().enumerate() {
-            let bitmap = bitmap.load(Ordering::Relaxed);
-            if bitmap != 0 {
-                return Some(bitmap.trailing_zeros() + ((i * 32) as u32));
-            }
-        }
-        None
-    }
-
     /// Signal that an interrupt is finished being handled. In Tock, this should be
     /// called from the normal main loop (not the interrupt handler).
     /// Interrupts must be disabled before this is called.
@@ -219,12 +183,5 @@ impl Pic {
         self.registers.meigwclr[index as usize - 1].set(0);
         // Enable the interrupt
         self.registers.meie[index as usize - 1].write(MEIE::INTEN::ENABLE);
-
-        assert!(index < 96, "Unsupported index {}", index);
-        let bitmap = &INTERRUPT_BITMAPS[(index / 32) as usize];
-        bitmap.store(
-            bitmap.load(Ordering::Relaxed) & !(1 << (index % 32)),
-            Ordering::Relaxed,
-        );
     }
 }

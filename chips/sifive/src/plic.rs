@@ -4,10 +4,7 @@
 
 //! Platform Level Interrupt Control peripheral driver.
 
-use core::cell::Cell;
-
 use kernel::utilities::StaticRef;
-use tock_registers_v0::LocalRegisterCopy;
 use tock_registers_v0::interfaces::{Readable, Writeable};
 use tock_registers_v0::registers::{ReadOnly, ReadWrite};
 use tock_registers_v0::{register_bitfields, register_structs};
@@ -105,17 +102,12 @@ register_bitfields![u32,
 /// platforms implemented without the generic parameter.
 pub struct Plic<const TOTAL_INTS: usize = 51> {
     registers: RegsWrapper,
-    saved: [Cell<LocalRegisterCopy<u32>>; 2],
 }
 
 impl<const TOTAL_INTS: usize> Plic<TOTAL_INTS> {
     pub const fn new(base: StaticRef<PlicRegisters>) -> Self {
         Plic {
             registers: RegsWrapper::new(base, TOTAL_INTS),
-            saved: [
-                Cell::new(LocalRegisterCopy::new(0)),
-                Cell::new(LocalRegisterCopy::new(0)),
-            ],
         }
     }
 
@@ -204,50 +196,11 @@ impl<const TOTAL_INTS: usize> Plic<TOTAL_INTS> {
         if claim == 0 { None } else { Some(claim) }
     }
 
-    /// Save the current interrupt to be handled later
-    /// This will save the interrupt at index internally to be handled later.
-    /// Interrupts must be disabled before this is called.
-    /// Saved interrupts can be retrieved by calling `get_saved_interrupts()`.
-    /// Saved interrupts are cleared when `'complete()` is called.
-    pub unsafe fn save_interrupt(&self, index: u32) {
-        let offset = usize::from(index >= 32);
-        let irq = index % 32;
-
-        // OR the current saved state with the new value
-        let new_saved = self.saved[offset].get().get() | 1 << irq;
-
-        // Set the new state
-        self.saved[offset].set(LocalRegisterCopy::new(new_saved));
-    }
-
-    /// The `next_pending()` function will only return enabled interrupts.
-    /// This function will return a pending interrupt that has been disabled by
-    /// `save_interrupt()`.
-    pub fn get_saved_interrupts(&self) -> Option<u32> {
-        for (i, pending) in self.saved.iter().enumerate() {
-            let saved = pending.get().get();
-            if saved != 0 {
-                return Some(saved.trailing_zeros() + (i as u32 * 32));
-            }
-        }
-
-        None
-    }
-
     /// Signal that an interrupt is finished being handled. In Tock, this should be
     /// called from the normal main loop (not the interrupt handler).
     /// Interrupts must be disabled before this is called.
     pub unsafe fn complete(&self, index: u32) {
         self.registers.get_claim_reg().set(index);
-
-        let offset = usize::from(index >= 32);
-        let irq = index % 32;
-
-        // OR the current saved state with the new value
-        let new_saved = self.saved[offset].get().get() & !(1 << irq);
-
-        // Set the new state
-        self.saved[offset].set(LocalRegisterCopy::new(new_saved));
     }
 
     /// This is a generic implementation. There may be board specific versions as

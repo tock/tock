@@ -4,68 +4,36 @@
 
 //! VexRiscv-specific interrupt controller implementation
 
-use core::cell::Cell;
-
 /// Rust wrapper around the raw CSR-based VexRiscv interrupt
 /// controller
-///
-/// The wrapper supports saving all currently pending interrupts to an
-/// internal state, which can then be used for interrupt processing.
-pub struct VexRiscvInterruptController {
-    saved_interrupts: Cell<usize>,
-}
+pub struct VexRiscvInterruptController {}
 
 impl VexRiscvInterruptController {
     /// Construct a new VexRiscvInterruptController instance
     pub const fn new() -> Self {
-        VexRiscvInterruptController {
-            saved_interrupts: Cell::new(0),
-        }
+        VexRiscvInterruptController {}
     }
 
-    /// Save the currently pending interrupts in hardware to the
-    /// internal state
+    /// Return the next interrupt pending in hardware
     ///
-    /// This should be accessed in an atomic context to ensure a
-    /// consistent view on the pending interrupts is saved.
-    pub unsafe fn save_pending(&self) -> bool {
-        let all_pending = vexriscv_irq_raw::irq_pending();
-        self.saved_interrupts.set(all_pending);
-
-        // return true if some interrupts were saved
-        all_pending != 0
-    }
-
-    /// Return the next pending interrupts in the saved state
-    ///
-    /// If no interrupt is pending in the saved state, this function
-    /// returns `None`.
+    /// If no unmasked interrupt is pending, this function returns `None`.
     ///
     /// The ordering is determined by the interrupt number, lower
     /// having a higher priority.
-    pub fn next_saved(&self) -> Option<usize> {
-        let saved_interrupts: usize = self.saved_interrupts.get();
-        let interrupt_bits = usize::BITS as usize;
+    ///
+    /// All interrupts are level-triggered. An interrupt remains pending
+    /// until it is cleared in the peripheral that raised it.
+    pub fn next_pending(&self) -> Option<usize> {
+        // SAFETY: this only reads the VexRiscv-specific "IRQ pending" CSR,
+        // which does not have any side effects. This CSR exists on all CPUs
+        // supported by this crate.
+        let pending = unsafe { vexriscv_irq_raw::irq_pending() };
 
-        // If there are no interrupts pending (saved_interrupts == 0),
-        // usize::trailing_zeros will return usize::BITS, in which
-        // case we need to return None
-        let trailing_zeros = usize::trailing_zeros(saved_interrupts) as usize;
-        if trailing_zeros == interrupt_bits {
+        if pending == 0 {
             None
         } else {
-            Some(trailing_zeros)
+            Some(pending.trailing_zeros() as usize)
         }
-    }
-
-    /// Mark a saved interrupt as complete, removing it from the
-    /// `next_saved` queue
-    ///
-    /// If all interrupts are marked as complete, `next_saved` will
-    /// return `None`.
-    pub fn complete_saved(&self, idx: usize) {
-        self.saved_interrupts
-            .set(self.saved_interrupts.get() & !(1 << idx));
     }
 
     /// Suppress (mask) a specific interrupt source in the interrupt

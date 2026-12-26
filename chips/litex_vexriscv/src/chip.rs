@@ -5,19 +5,14 @@
 //! High-level setup and interrupt mapping for the chip.
 
 use core::fmt::Write;
-use core::ptr::addr_of;
 use kernel::debug;
 use kernel::platform::chip::InterruptService;
-use rv32i::csr::{CSR, mcause, mie::mie};
+use rv32i::csr::{CSR, mcause, mie::mie, mstatus::mstatus};
 use rv32i::pmp::{PMPUserMPU, kernel_protection::KernelProtectionPMP};
 use rv32i::syscall::SysCall;
 use tock_registers_v0::interfaces::{ReadWriteable, Readable};
 
 use crate::interrupt_controller::VexRiscvInterruptController;
-
-/// Global static variable for the InterruptController, as it must be
-/// accessible to the raw interrupt handler functions
-static mut INTERRUPT_CONTROLLER: VexRiscvInterruptController = VexRiscvInterruptController::new();
 
 // The VexRiscv "Secure" variant of
 // [pythondata-cpu-vexriscv](https://github.com/litex-hub/pythondata-cpu-vexriscv)
@@ -25,7 +20,7 @@ static mut INTERRUPT_CONTROLLER: VexRiscvInterruptController = VexRiscvInterrupt
 pub struct LiteXVexRiscv<I: 'static + InterruptService> {
     soc_identifier: &'static str,
     userspace_kernel_boundary: SysCall,
-    interrupt_controller: &'static VexRiscvInterruptController,
+    interrupt_controller: VexRiscvInterruptController,
     pmp_mpu: PMPUserMPU<4, KernelProtectionPMP<16>>,
     interrupt_service: &'static I,
 }
@@ -39,7 +34,7 @@ impl<I: 'static + InterruptService> LiteXVexRiscv<I> {
         Self {
             soc_identifier,
             userspace_kernel_boundary: SysCall::new(),
-            interrupt_controller: &*addr_of!(INTERRUPT_CONTROLLER),
+            interrupt_controller: VexRiscvInterruptController::new(),
             pmp_mpu: PMPUserMPU::new(pmp),
             interrupt_service,
         }
@@ -47,15 +42,6 @@ impl<I: 'static + InterruptService> LiteXVexRiscv<I> {
 
     pub unsafe fn unmask_interrupts(&self) {
         VexRiscvInterruptController::unmask_all_interrupts();
-    }
-
-    unsafe fn handle_interrupts(&self) {
-        while let Some(interrupt) = self.interrupt_controller.next_saved() {
-            if !self.interrupt_service.service_interrupt(interrupt as u32) {
-                debug!("Unknown interrupt: {}", interrupt);
-            }
-            self.interrupt_controller.complete_saved(interrupt);
-        }
     }
 }
 
@@ -74,21 +60,31 @@ impl<I: 'static + InterruptService> kernel::platform::chip::Chip for LiteXVexRis
         &self.userspace_kernel_boundary
     }
 
+    /// Service all pending interrupts.
+    ///
+    /// This disables CPU interrupt delivery (clearing `mstatus::MIE`) while
+    /// handling interrupts. Before this function returns, it unconditionally
+    /// enables interrupts by setting `mstatus::MIE`, regardless of the status of
+    /// this bit prior to function entry.
     fn service_pending_interrupts(&self) {
-        while self.interrupt_controller.next_saved().is_some() {
-            unsafe {
-                self.handle_interrupts();
+        // The trap handlers clear `MIE` when receiving an interrupt. However, we
+        // can also enter this function without having taken a trap, so make sure
+        // that interrupts are disabled while we handle them.
+        CSR.mstatus.modify(mstatus::mie::CLEAR);
+
+        while let Some(interrupt) = self.interrupt_controller.next_pending() {
+            if !self.interrupt_service.service_interrupt(interrupt as u32) {
+                debug!("Unknown interrupt: {}", interrupt);
             }
         }
 
-        // Re-enable all MIE interrupts that we care about. Since we
-        // looped until we handled them all, we can re-enable all of
-        // them.
-        CSR.mie.modify(mie::mext::SET);
+        // The trap handlers clear `MIE` when receiving an interrupt. Now that
+        // we've handled all of them, enable CPU interrupts again.
+        CSR.mstatus.modify(mstatus::mie::SET);
     }
 
     fn has_pending_interrupts(&self) -> bool {
-        self.interrupt_controller.next_saved().is_some()
+        self.interrupt_controller.next_pending().is_some()
     }
 
     fn sleep(&self) {
@@ -139,7 +135,7 @@ fn handle_exception(exception: mcause::Exception) {
     }
 }
 
-unsafe fn handle_interrupt(intr: mcause::Interrupt) {
+fn handle_interrupt(intr: mcause::Interrupt) {
     match intr {
         mcause::Interrupt::UserSoft
         | mcause::Interrupt::UserTimer
@@ -159,17 +155,19 @@ unsafe fn handle_interrupt(intr: mcause::Interrupt) {
             CSR.mie.modify(mie::mtimer::CLEAR);
         }
         mcause::Interrupt::MachineExternal => {
-            // We received an interrupt, disable interrupts while we handle them
-            CSR.mie.modify(mie::mext::CLEAR);
-
-            // Save the interrupts and check whether at least one
-            // interrupt is to be handled
+            // We don't handle interrupts synchronously here, and instead just
+            // clear the `MPIE` flag, which upon trap return will clear the
+            // `MIE` flag. The kernel loop will eventually call
+            // [`Chip::service_pending_interrupts`], which services all pending
+            // interrupts and re-enables `MIE`.
             //
-            // If no interrupt was saved, reenable interrupts
-            // immediately
-            if !(*addr_of!(INTERRUPT_CONTROLLER)).save_pending() {
-                CSR.mie.modify(mie::mext::SET);
-            }
+            // We must not mask the interrupt here instead: when an
+            // interrupt arrives after the kernel loop's last check for pending
+            // interrupts, but before switching to a process, that process would
+            // then run without being interrupted. By leaving the interrupt
+            // pending in hardware, it causes an immediate return to the kernel
+            // once `switch_to_process` re-enables `MIE`.
+            CSR.mstatus.modify(mstatus::mpie::CLEAR);
         }
 
         mcause::Interrupt::Unknown(_) => {
@@ -196,8 +194,8 @@ pub unsafe extern "C" fn start_trap_rust() {
 
 /// Function that gets called if an interrupt occurs while an app was running.
 ///
-/// mcause is passed in, and this function should correctly handle disabling the
-/// interrupt that fired so that it does not trigger again.
+/// mcause is passed in, and this function should ensure that the interrupt that
+/// fired does not trigger again until the kernel handles it.
 #[export_name = "_disable_interrupt_trap_rust_from_app"]
 pub unsafe extern "C" fn disable_interrupt_trap_handler(mcause_val: u32) {
     match mcause::Trap::from(mcause_val as usize) {

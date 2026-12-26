@@ -6,10 +6,11 @@ use core::fmt::Write;
 use kernel::debug;
 use kernel::hil::time::Freq32KHz;
 use kernel::platform::chip::InterruptService;
-use tock_registers_v0::interfaces::Readable;
+use tock_registers_v0::interfaces::{ReadWriteable, Readable};
 
 use crate::clint;
 use crate::interrupts;
+use rv32i::csr::{CSR, mcause, mstatus::mstatus};
 use rv32i::pmp::{PMPUserMPU, simple::SimplePMP};
 
 pub type ArtyExxClint<'a> = sifive::clint::Clint<'a, Freq32KHz>;
@@ -117,7 +118,18 @@ impl<'a, I: InterruptService + 'a> kernel::platform::chip::Chip for ArtyExx<'a, 
         &self.userspace_kernel_boundary
     }
 
+    /// Service all pending interrupts.
+    ///
+    /// This disables CPU interrupt delivery (clearing `mstatus::MIE`) while
+    /// handling interrupts. Before this function returns, it unconditionally
+    /// enables interrupts by setting `mstatus::MIE`, regardless of the status of
+    /// this bit prior to function entry.
     fn service_pending_interrupts(&self) {
+        // The trap handlers clear `MIE` when receiving an interrupt. However, we
+        // can also enter this function without having taken a trap, so make sure
+        // that interrupts are disabled while we handle them.
+        CSR.mstatus.modify(mstatus::mie::CLEAR);
+
         while let Some(interrupt) = self.clic.next_pending() {
             if !self.interrupt_service.service_interrupt(interrupt) {
                 debug!("unhandled interrupt: {:?}", interrupt);
@@ -127,6 +139,10 @@ impl<'a, I: InterruptService + 'a> kernel::platform::chip::Chip for ArtyExx<'a, 
             // can clear it.
             self.clic.complete(interrupt);
         }
+
+        // The trap handlers clear `MIE` when receiving an interrupt. Now that
+        // we've handled all of them, enable CPU interrupts again.
+        CSR.mstatus.modify(mstatus::mie::SET);
     }
 
     fn has_pending_interrupts(&self) -> bool {
@@ -187,24 +203,27 @@ pub unsafe fn configure_trap_handler() {
 /// Trap handler for board/chip specific code.
 ///
 /// For the arty-e21 this gets called when an interrupt occurs while the chip is
-/// in kernel mode. All we need to do is check which interrupt occurred and
-/// disable it.
+/// in kernel mode.
 #[export_name = "start_trap_rust_from_kernel"]
 pub extern "C" fn start_trap_rust() {
-    let mcause = rv32i::csr::CSR.mcause.extract();
-
-    match rv32i::csr::mcause::Trap::from(mcause) {
-        rv32i::csr::mcause::Trap::Interrupt(_interrupt) => {
-            // Since we are using the CLIC, the hardware includes the interrupt
-            // index in the mcause register. The interrupt number is the lowest
-            // 8 bits.
-            let interrupt_index = mcause.read(rv32i::csr::mcause::mcause::reason) & 0xFF;
-            unsafe {
-                rv32i::clic::disable_interrupt(interrupt_index as u32);
-            }
+    match mcause::Trap::from(CSR.mcause.extract()) {
+        mcause::Trap::Interrupt(_interrupt) => {
+            // We don't handle interrupts synchronously here, and instead just
+            // clear the `MPIE` flag, which upon trap return will clear the
+            // `MIE` flag. The kernel loop will eventually call
+            // [`Chip::service_pending_interrupts`], which services all pending
+            // interrupts and re-enables `MIE`.
+            //
+            // We must not mask the interrupt here instead: when an
+            // interrupt arrives after the kernel loop's last check for pending
+            // interrupts, but before switching to a process, that process would
+            // then run without being interrupted. By leaving the interrupt
+            // pending in hardware, it causes an immediate return to the kernel
+            // once `switch_to_process` re-enables `MIE`.
+            CSR.mstatus.modify(mstatus::mpie::CLEAR);
         }
 
-        rv32i::csr::mcause::Trap::Exception(_exception) => {
+        mcause::Trap::Exception(_exception) => {
             // Otherwise, the kernel encountered a fault...so panic!()?
             panic!("kernel exception");
         }
@@ -213,16 +232,13 @@ pub extern "C" fn start_trap_rust() {
 
 /// Function that gets called if an interrupt occurs while an app was running.
 ///
-/// mcause is passed in, and this function should correctly handle disabling the
-/// interrupt that fired so that it does not trigger again.
+/// mcause is passed in, and this function should ensure that the interrupt that
+/// fired does not trigger again until the kernel handles it.
 #[export_name = "_disable_interrupt_trap_rust_from_app"]
-pub extern "C" fn disable_interrupt_trap_handler(mcause: u32) {
-    // The interrupt number is then the lowest 8
-    // bits.
-    let interrupt_index = mcause & 0xFF;
-    unsafe {
-        rv32i::clic::disable_interrupt(interrupt_index);
-    }
+pub extern "C" fn disable_interrupt_trap_handler(_mcause: u32) {
+    // As in [`start_trap_rust`], leave the interrupt pending and disable CPU
+    // interrupts until [`Chip::service_pending_interrupts`] handles it.
+    CSR.mstatus.modify(mstatus::mpie::CLEAR);
 }
 
 /// Array used to track the "trap handler active" state per hart.

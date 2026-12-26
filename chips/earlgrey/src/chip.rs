@@ -8,7 +8,7 @@ use core::fmt::{Display, Write};
 use core::marker::PhantomData;
 use core::ptr::addr_of;
 use kernel::platform::chip::{Chip, InterruptService};
-use rv32i::csr::{CSR, mcause, mie::mie, mtvec::mtvec};
+use rv32i::csr::{CSR, mcause, mie::mie, mip::mip, mstatus::mstatus, mtvec::mtvec};
 use rv32i::pmp::{PMPUserMPU, TORUserPMP};
 use rv32i::syscall::SysCall;
 use tock_registers_v0::interfaces::{ReadWriteable, Readable, Writeable};
@@ -169,8 +169,13 @@ impl<
         self.plic.enable_all();
     }
 
+    /// Handle all interrupts pending in the PLIC.
+    ///
+    /// # Safety
+    ///
+    /// This function must be called with interrupts disabled.
     unsafe fn handle_plic_interrupts(&self) {
-        while let Some(interrupt) = self.plic.get_saved_interrupts() {
+        while let Some(interrupt) = self.plic.next_pending() {
             match interrupt {
                 interrupts::PWRMGRAONWAKEUP => {
                     self.pwrmgr.handle_interrupt();
@@ -197,11 +202,10 @@ impl<
                         // In order to stop an interrupt loop, we first disable the
                         // interrupt. `service_pending_interrupts()` will re-enable
                         // interrupts once they are all handled.
-                        self.with_interrupts_disabled(|| {
-                            // Safe as interrupts are disabled
-                            self.plic.disable(interrupt);
-                            self.plic.complete(interrupt);
-                        });
+                        //
+                        // Safe as interrupts are disabled
+                        self.plic.disable(interrupt);
+                        self.plic.complete(interrupt);
                     }
                     if !self.plic_interrupt_service.service_interrupt(interrupt) {
                         panic!("Unknown interrupt: {}", interrupt);
@@ -212,9 +216,8 @@ impl<
             match interrupt {
                 interrupts::HMAC_HMACDONE..=interrupts::HMAC_HMACERR => {}
                 _ => {
-                    self.with_interrupts_disabled(|| {
-                        self.plic.complete(interrupt);
-                    });
+                    // Safe as interrupts are disabled
+                    self.plic.complete(interrupt);
                 }
             }
         }
@@ -277,27 +280,36 @@ impl<
         &self.userspace_kernel_boundary
     }
 
+    /// Service all pending interrupts.
+    ///
+    /// This disables CPU interrupt delivery (clearing `mstatus::MIE`) while
+    /// handling interrupts. Before this function returns, it unconditionally
+    /// enables interrupts by setting `mstatus::MIE`, regardless of the status of
+    /// this bit prior to function entry.
     fn service_pending_interrupts(&self) {
-        loop {
-            if self.plic.get_saved_interrupts().is_some() {
-                unsafe {
-                    self.handle_plic_interrupts();
-                }
-            }
+        // The trap handlers clear `MIE` when receiving an interrupt. However, we
+        // can also enter this function without having taken a trap, so make sure
+        // that interrupts are disabled while we handle them.
+        CSR.mstatus.modify(mstatus::mie::CLEAR);
 
-            if self.plic.get_saved_interrupts().is_none() {
-                break;
-            }
+        // SAFETY: we disabled interrupts above.
+        unsafe {
+            self.handle_plic_interrupts();
         }
 
-        // Re-enable all MIE interrupts that we care about. Since we looped
-        // until we handled them all, we can re-enable all of them.
-        CSR.mie.modify(mie::mext::SET + mie::mtimer::CLEAR);
+        // Re-enable all PLIC interrupts, as `handle_plic_interrupts` may have
+        // disabled some of them.
         self.plic.enable_all();
+
+        // The trap handlers clear `MIE` when receiving an interrupt. Now that
+        // we've handled all of them, enable CPU interrupts again.
+        CSR.mstatus.modify(mstatus::mie::SET);
     }
 
     fn has_pending_interrupts(&self) -> bool {
-        self.plic.get_saved_interrupts().is_some()
+        // All interrupts, including the timer, are routed through the PLIC, which
+        // asserts the machine external interrupt.
+        CSR.mip.is_set(mip::mext)
     }
 
     fn sleep(&self) {
@@ -353,7 +365,7 @@ fn handle_exception(exception: mcause::Exception) {
     }
 }
 
-unsafe fn handle_interrupt(intr: mcause::Interrupt) {
+fn handle_interrupt(intr: mcause::Interrupt) {
     match intr {
         mcause::Interrupt::UserSoft
         | mcause::Interrupt::UserTimer
@@ -373,27 +385,19 @@ unsafe fn handle_interrupt(intr: mcause::Interrupt) {
             CSR.mie.modify(mie::mtimer::CLEAR);
         }
         mcause::Interrupt::MachineExternal => {
-            // We received an interrupt, disable interrupts while we handle them
-            CSR.mie.modify(mie::mext::CLEAR);
-
-            // Claim the interrupt, unwrap() as we know an interrupt exists
-            // Once claimed this interrupt won't fire until it's completed
-            // NOTE: The interrupt is no longer pending in the PLIC
-            loop {
-                let interrupt = (*addr_of!(PLIC)).next_pending();
-
-                match interrupt {
-                    Some(irq) => {
-                        // Safe as interrupts are disabled
-                        (*addr_of!(PLIC)).save_interrupt(irq);
-                    }
-                    None => {
-                        // Enable generic interrupts
-                        CSR.mie.modify(mie::mext::SET);
-                        break;
-                    }
-                }
-            }
+            // We don't handle interrupts synchronously here, and instead just
+            // clear the `MPIE` flag, which upon trap return will clear the
+            // `MIE` flag. The kernel loop will eventually call
+            // [`Chip::service_pending_interrupts`], which services all pending
+            // interrupts and re-enables `MIE`.
+            //
+            // We must not mask or claim the interrupt here instead: when an
+            // interrupt arrives after the kernel loop's last check for pending
+            // interrupts, but before switching to a process, that process would
+            // then run without being interrupted. By leaving the interrupt
+            // pending in hardware, it causes an immediate return to the kernel
+            // once `switch_to_process` re-enables `MIE`.
+            CSR.mstatus.modify(mstatus::mpie::CLEAR);
         }
 
         mcause::Interrupt::Unknown(_) => {
@@ -420,8 +424,8 @@ pub unsafe extern "C" fn start_trap_rust() {
 
 /// Function that gets called if an interrupt occurs while an app was running.
 ///
-/// mcause is passed in, and this function should correctly handle disabling the
-/// interrupt that fired so that it does not trigger again.
+/// mcause is passed in, and this function should ensure that the interrupt that
+/// fired does not trigger again until the kernel handles it.
 #[export_name = "_disable_interrupt_trap_rust_from_app"]
 pub unsafe extern "C" fn disable_interrupt_trap_handler(mcause_val: u32) {
     match mcause::Trap::from(mcause_val as usize) {
