@@ -58,54 +58,14 @@ pub fn wfi(_cap: &dyn capabilities::CpuStateControlCapability) {
 }
 
 /// Single-core critical section operation
-#[cfg(all(target_arch = "arm", target_os = "none"))]
+///
+/// The kernel always runs with interrupts masked, see the [crate
+/// documentation](crate). Thus, this only needs to run `f`.
 pub fn with_interrupts_disabled<F, R>(f: F) -> R
 where
     F: FnOnce() -> R,
 {
-    use core::arch::asm;
-    // Set PRIMASK to disable interrupts.
-    //
-    // # Safety
-    //
-    // - INPUTS: This does not use the existing value of any registers.
-    // - OUTPUTS: This does not write any registers.
-    // - Options set:
-    //   - nomem: We do not read or write memory.
-    //   - nostack: This does not use the stack.
-    //   - preserves_flags: This does not change flags.
-    // - Options not set:
-    //   - pure: not required
-    //   - readonly: implied by nomem
-    //   - noreturn: we do fall-through
-    //   - att_syntax: not on arm
-    //   - raw: not required
-    unsafe {
-        asm!("cpsid i", options(nomem, nostack, preserves_flags));
-    }
-
-    let res = f();
-
-    // Unset PRIMASK to re-enable interrupts.
-    //
-    // # Safety
-    //
-    // - INPUTS: This does not use the existing value of any registers.
-    // - OUTPUTS: This does not write any registers.
-    // - Options set:
-    //   - nomem: We do not read or write memory.
-    //   - nostack: This does not use the stack.
-    //   - preserves_flags: This does not change flags.
-    // - Options not set:
-    //   - pure: not required
-    //   - readonly: implied by nomem
-    //   - noreturn: we do fall-through
-    //   - att_syntax: not on arm
-    //   - raw: not required
-    unsafe {
-        asm!("cpsie i", options(nomem, nostack, preserves_flags));
-    }
-    res
+    f()
 }
 
 /// NOP instruction (mock)
@@ -118,15 +78,6 @@ pub fn nop() {
 /// WFI instruction (mock)
 #[cfg(not(all(target_arch = "arm", target_os = "none")))]
 pub fn wfi(_cap: &dyn capabilities::CpuStateControlCapability) {
-    unimplemented!()
-}
-
-/// Single-core critical section operation (mock)
-#[cfg(not(all(target_arch = "arm", target_os = "none")))]
-pub fn with_interrupts_disabled<F, R>(_f: F) -> R
-where
-    F: FnOnce() -> R,
-{
     unimplemented!()
 }
 

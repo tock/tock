@@ -256,48 +256,13 @@ unsafe extern "C" fn svc_handler() {
 /// - OUTPUTS:
 ///   - This writes to `r0`, a caller-saved register.
 ///   - This writes to `r1`, a caller-saved register.
-/// - This does not fall-through, it branches in both branches.
+/// - This does not fall-through, it branches at the end.
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 #[unsafe(naked)]
 unsafe extern "C" fn svc_handler() {
     use core::arch::naked_asm;
     naked_asm!(
         "
-    // First check to see which direction we are going in.
-    //
-    // We use `SVC_SWITCH_TO_APP`, which is set by the `switch_to_user` code,
-    // to reliably determine if we should switch from kernel to user, or if this
-    // is an `svc` issued from a userspace app. Upon switching to an app, we're
-    // responsible for clearing `SVC_SWITCH_TO_APP`.
-    //
-    // This used to use the link register (containing EXC_RETURN)'s SPSEL bit,
-    // but that turns out to be unreliable with tail-chained exception handlers.
-    // See the doc comment on `SVC_SWITCH_TO_APP` for more information.
-    ldr r0, ={svc_switch_to_app}      // r0 = &SVC_SWITCH_TO_APP
-    ldr r1, [r0]                      // r1 = SVC_SWITCH_TO_APP
-    cmp r1, #0                        // r1 == 0 (coming from app)
-    beq 100f // to_kernel
-
-    // If we get here, then this is a context switch from the kernel to the
-    // application. We must clear `SVC_SWITCH_TO_APP`, such that we reliably
-    // recognize the next `svc` as coming from an app.
-    movs r1, #0                       // r1 = 0 (coming from app)
-    str r1, [r0]                      // *&SVC_SWITCH_TO_APP = 0
-
-    // On v6m:
-    //  - CONTROL[0] is nPriv, which we want to set to 1 here
-    //  - CONTROL[1] is SPSEL, but **ignores writes in handler mode**
-    //  - CONTROL[2:31] are RAZ/WI ; UNK/SBZP (ARM DDI 0419E §B1.4.5)
-    // so it is safe to simply write the register without reading it first.
-    movs r0, #1
-    msr CONTROL, r0
-    // CONTROL writes must be followed by ISB
-    // https://developer.arm.com/documentation/dui0662/b/The-Cortex-M0--Processor/Programmers-model/Core-registers
-    isb
-    ldr r1, 300f // EXC_RETURN_PSP
-    bx r1
-
-100: // to_kernel
     // On v6m:
     //  - CONTROL[0] is nPriv, which we want to set to 0 here
     //  - CONTROL[1] is SPSEL, but **ignores writes in handler mode**
@@ -317,11 +282,54 @@ unsafe extern "C" fn svc_handler() {
     .align 4
 200: // EXC_RETURN_MSP
     .word 0xFFFFFFF9
-300: // EXC_RETURN_PSP
-    .word 0xFFFFFFFD
         ",
         syscall_fired = sym cortexm::syscall::SYSCALL_FIRED,
-        svc_switch_to_app = sym cortexm::syscall::SVC_SWITCH_TO_APP,
+    );
+}
+
+// Mock implementation for tests on Travis-CI.
+#[cfg(not(all(target_arch = "arm", target_os = "none")))]
+unsafe extern "C" fn pendsv_handler() {
+    unimplemented!()
+}
+
+/// PendSV handler to switch from kernel to userspace.
+///
+/// For documentation of this function, please see
+/// `CortexMVariant::PENDSV_HANDLER`.
+///
+/// # Safety
+///
+/// - INPUTS: This does not use the existing value of any registers.
+/// - OUTPUTS:
+///   - This writes to `r0`, a caller-saved register.
+///   - This writes to `r1`, a caller-saved register.
+/// - This does not fall-through, it branches at the end.
+#[cfg(all(target_arch = "arm", target_os = "none"))]
+#[unsafe(naked)]
+unsafe extern "C" fn pendsv_handler() {
+    use core::arch::naked_asm;
+    naked_asm!(
+        "
+    // Set thread mode to unprivileged to run the application.
+    //
+    // On v6m:
+    //  - CONTROL[0] is nPriv, which we want to set to 1 here
+    //  - CONTROL[1] is SPSEL, but **ignores writes in handler mode**
+    //  - CONTROL[2:31] are RAZ/WI ; UNK/SBZP (ARM DDI 0419E §B1.4.5)
+    // so it is safe to simply write the register without reading it first.
+    movs r0, #1
+    msr CONTROL, r0
+    // CONTROL writes must be followed by ISB
+    // https://developer.arm.com/documentation/dui0662/b/The-Cortex-M0--Processor/Programmers-model/Core-registers
+    isb
+    ldr r1, 300f // EXC_RETURN_PSP
+    bx r1
+
+    .align 4
+300: // EXC_RETURN_PSP
+    .word 0xFFFFFFFD
+        "
     );
 }
 
@@ -446,6 +454,7 @@ impl cortexm::CortexMVariant for CortexM0 {
     const GENERIC_ISR: unsafe extern "C" fn() = generic_isr;
     const SYSTICK_HANDLER: unsafe extern "C" fn() = systick_handler;
     const SVC_HANDLER: unsafe extern "C" fn() = svc_handler;
+    const PENDSV_HANDLER: unsafe extern "C" fn() = pendsv_handler;
     const HARD_FAULT_HANDLER: unsafe extern "C" fn() = hard_fault_handler;
 
     // Mock implementation for tests on Travis-CI.
@@ -507,6 +516,14 @@ impl cortexm::CortexMVariant for CortexM0 {
     mov r3, r7
     mov r12, r9
 
+    // Set the PendSV exception to pending to request a switch to the application.
+    // The kernel runs with interrupts masked, so it is only taken once we unmask
+    // them below. See the documentation of the `cortexm` crate.
+    ldr r4, =0xe000ed04               // r4 = &SCB.ICSR
+    movs r5, #1                       // r5 = 1
+    lsls r5, r5, #28                  // r5 = ICSR.PENDSVSET
+    str r5, [r4]                      // *ICSR = PENDSVSET
+
     // Load non-hardware-stacked registers from Process stack
     ldmia r1!, {{r4-r7}}
     mov r11, r7
@@ -520,18 +537,35 @@ impl cortexm::CortexMVariant for CortexM0 {
     // Load bottom of stack into Process Stack Pointer
     msr psp, r0
 
-    // Indicate that the next `svc` instruction intends to switch from kernel to
-    // an app, and then generate the SVC exception. See the documentation of
-    // `SVC_SWITCH_TO_APP` for more information. `r0` should be free to use
-    // here, as we've saved it at PSP. We use `r0` as a non-zero value, as
-    // Rust's references are guaranteed to have non-zero addresses. There is no
-    // other meaning in the value we write here.
-    ldr r0, ={svc_switch_to_app}      // r0 = &SVC_SWITCH_TO_APP
-    str r0, [r0]                      // *&SVC_SWITCH_TO_APP = <nonzero>
-    // It doesn't matter which SVC number we use here as it is not used in the
-    // exception handler. Data being returned from a syscall is transferred on
-    // the app's stack.
-    svc 0xff
+    // Ensure that PendSV is pending before we unmask interrupts. Otherwise, the
+    // CPU could take another pending interrupt first.
+    //
+    // Writes to ICSR must be followed by a DSB, which completes the write, and
+    // an ISB, which makes its side effects visible (ARM DDI 0419C §B2.5).
+    dsb
+    isb
+
+    // Unmask interrupts, which switches to the application.
+    //
+    // As documented on the `cortexm` crate, Tock's PendSV runs with the
+    // highest priority. Unmasking interrupts allows the CPU to also run any
+    // other pending interrupt handlers (e.g., SysTick), _after_ PendSV has
+    // switched to the process. These handlers will then immediately switch
+    // back to the kernel.
+    //
+    // `cpsie` must be followed by an ISB for the new execution priority to be
+    // visible (ARM DDI 0419C §B4.2.1), and for PendSV to be taken before any
+    // following instructions (ARM DAI 0321A §4.7). Otherwise, a Cortex-M0 may
+    // execute one more instruction before it.
+    cpsie i
+    isb
+
+    // When execution returns here we have switched back to the kernel from the
+    // application. Mask interrupts again while the kernel is running.
+    //
+    // No barrier required, `cpsid` is self-synchronizing
+    // (ARM DDI 0419C §B4.2.1, ARM DAI 0321A §4.8).
+    cpsid i
 
     // Store non-hardware-stacked registers in process_regs
     // r1 still points to process_regs because we are clobbering all
@@ -568,7 +602,6 @@ impl cortexm::CortexMVariant for CortexM0 {
                 out("r10") _,
                 out("r11") _,
                 out("r12") _,
-                svc_switch_to_app = sym cortexm::syscall::SVC_SWITCH_TO_APP,
             );
         }
 
