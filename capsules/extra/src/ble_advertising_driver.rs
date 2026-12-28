@@ -113,6 +113,7 @@ use kernel::debug;
 use kernel::grant::{AllowRoCount, AllowRwCount, Grant, GrantKernelData, UpcallCount};
 use kernel::hil::ble_advertising;
 use kernel::hil::ble_advertising::RadioChannel;
+use kernel::hil::ble_connection::{ConnectionParams, ConnectionSetupClient, DisconnectClient};
 use kernel::hil::time::{Frequency, Ticks};
 use kernel::processbuffer::{ReadableProcessBuffer, WriteableProcessBuffer};
 use kernel::syscall::{CommandReturn, SyscallDriver};
@@ -142,13 +143,16 @@ const PACKET_ADDR_LEN: usize = 6;
 pub const PACKET_LENGTH: usize = 39;
 const ADV_HEADER_TXADD_OFFSET: usize = 6;
 
-#[derive(PartialEq, Debug)]
+#[derive(PartialEq, Debug, Copy, Clone)]
 enum BLEState {
     Idle,
     ScanningIdle,
     Scanning(RadioChannel),
     AdvertisingIdle,
     Advertising(RadioChannel),
+    /// Listening for a `CONNECT_IND`
+    // Only available to the kernel advertiser.
+    AdvertisingRx(RadioChannel),
 }
 
 #[derive(Copy, Clone)]
@@ -323,6 +327,90 @@ impl App {
     }
 }
 
+/// How long to listen for a `CONNECT_IND` after advertising, in milliseconds.
+const CONNECT_IND_WINDOW_MS: u32 = 3;
+/// How long to wait between rounds of connectable advertising, in milliseconds.
+const CONNECTABLE_ADV_INTERVAL_MS: u32 = 50;
+/// Longest device name that fits in an advertisement alongside the flags.
+// 37 byte payload - 6 address bytes - 3 flag bytes - 2 name header
+// bytes.
+pub const MAX_DEVICE_NAME_LEN: usize = 26;
+
+/// Identity a board advertises when it accepts connections.
+#[derive(Copy, Clone)]
+pub struct ConnectableAdvConfig {
+    /// Device address, most significant byte first.
+    ///
+    /// Treated as a random static address, so the two most significant bits
+    /// should be set.
+    pub address: [u8; 6],
+    /// Name reported in the advertisement, truncated to
+    pub name: &'static str,
+}
+
+/// Build an `ADV_IND` PDU for `config` into `buf`, returning its total length.
+///
+/// `ADV_IND` is connectable undirected advertising: it invites any central to
+/// connect.
+fn build_connectable_adv_pdu(buf: &mut [u8], config: &ConnectableAdvConfig) -> usize {
+    // PDU type ADV_IND with TxAdd set, marking the address as random.
+    buf[0] = ADV_IND | 0x40;
+
+    // The address goes out least significant byte first.
+    for (i, b) in config.address.iter().rev().enumerate() {
+        buf[2 + i] = *b;
+    }
+    let mut n = 8;
+
+    // Flags: LE General Discoverable, BR/EDR not supported.
+    buf[n] = 2;
+    buf[n + 1] = 0x01;
+    buf[n + 2] = 0x06;
+    n += 3;
+
+    // Complete local name.
+    let name = config.name.as_bytes();
+    let name_len = name.len().min(MAX_DEVICE_NAME_LEN).min(buf.len() - n - 2);
+    buf[n] = (name_len + 1) as u8;
+    buf[n + 1] = 0x09;
+    buf[n + 2..n + 2 + name_len].copy_from_slice(&name[..name_len]);
+    n += 2 + name_len;
+
+    // The length field covers everything after the two header bytes.
+    buf[1] = (n - 2) as u8;
+    n
+}
+
+/// Smallest `CONNECT_IND`: two header bytes and a 34-byte payload.
+const CONNECT_IND_LEN: usize = 36;
+
+/// Parse a `CONNECT_IND` PDU
+///
+/// Returns `None` if the PDU is too short
+// See Bluetooth Core Specification, Vol 6, Part B, Section 2.3.3.1.
+fn parse_connect_ind(buf: &[u8]) -> Option<ConnectionParams> {
+    if buf.len() < CONNECT_IND_LEN {
+        return None;
+    }
+    // The payload is InitA (6) and AdvA (6) followed by LLData, so LLData
+    // starts 14 bytes in.
+    Some(ConnectionParams {
+        access_address: u32::from_le_bytes([buf[14], buf[15], buf[16], buf[17]]),
+        crc_init: u32::from(buf[18]) | (u32::from(buf[19]) << 8) | (u32::from(buf[20]) << 16),
+        win_size_us: u32::from(buf[21]) * 1250,
+        win_offset_us: u32::from(u16::from_le_bytes([buf[22], buf[23]])) * 1250,
+        conn_interval_us: u32::from(u16::from_le_bytes([buf[24], buf[25]])) * 1250,
+        slave_latency: u16::from_le_bytes([buf[26], buf[27]]),
+        supervision_timeout_ms: u32::from(u16::from_le_bytes([buf[28], buf[29]])) * 10,
+        channel_map: u64::from(buf[30])
+            | (u64::from(buf[31]) << 8)
+            | (u64::from(buf[32]) << 16)
+            | (u64::from(buf[33]) << 24)
+            | (u64::from(buf[34]) << 32),
+        hop_increment: buf[35] & 0x1F,
+    })
+}
+
 pub struct BLE<'a, B, A>
 where
     B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
@@ -340,6 +428,19 @@ where
     alarm: &'a A,
     sending_app: OptionalCell<kernel::ProcessId>,
     receiving_app: OptionalCell<kernel::ProcessId>,
+    /// Takes over once a `CONNECT_IND` is accepted.
+    ///
+    /// Connectable advertising is only offered when this is set: without
+    /// somewhere to hand a connection, there is no reason to listen for one,
+    /// and a radio that cannot receive would be asked to.
+    setup_client: OptionalCell<&'a dyn ConnectionSetupClient>,
+    /// Identity advertised in kernel-driven connectable advertising.
+    connectable_config: OptionalCell<ConnectableAdvConfig>,
+    /// State of kernel-driven connectable advertising, which runs without any
+    /// process involved.
+    kernel_adv_state: Cell<Option<BLEState>>,
+    /// Timer for kernel-driven connectable advertising.
+    kernel_adv_expiration: Cell<Expiration>,
 }
 
 impl<'a, B, A> BLE<'a, B, A>
@@ -366,7 +467,58 @@ where
             alarm,
             sending_app: OptionalCell::empty(),
             receiving_app: OptionalCell::empty(),
+            setup_client: OptionalCell::empty(),
+            connectable_config: OptionalCell::empty(),
+            kernel_adv_state: Cell::new(None),
+            kernel_adv_expiration: Cell::new(Expiration::Disabled),
         }
+    }
+
+    /// Set the capsule that drives a connection once established.
+    pub fn set_connection_client(&self, client: &'a dyn ConnectionSetupClient) {
+        self.setup_client.set(client);
+    }
+
+    /// Start advertising as connectable
+    ///
+    /// Sends `ADV_IND` on each of the three advertising channels in turn and
+    /// accepts the first `CONNECT_IND` that arrives.
+    pub fn start_connectable_advertising(&self, config: ConnectableAdvConfig) {
+        self.connectable_config.set(config);
+        self.resume_connectable_advertising();
+    }
+
+    // Begin a round of connectable advertising using the stored identity.
+    fn resume_connectable_advertising(&self) {
+        if self.busy.get() || self.setup_client.is_none() {
+            return;
+        }
+        let Some(config) = self.connectable_config.get() else {
+            return;
+        };
+        self.busy.set(true);
+        self.kernel_adv_state.set(Some(BLEState::Advertising(
+            RadioChannel::AdvertisingChannel37,
+        )));
+        self.kernel_adv_expiration.set(Expiration::Disabled);
+        self.kernel_tx.take().map(|buf| {
+            let len = build_connectable_adv_pdu(buf, &config);
+            self.radio
+                .transmit_advertisement(buf, len, RadioChannel::AdvertisingChannel37);
+        });
+    }
+
+    // Transmit the stored advertisement on `channel`.
+    fn send_kernel_advertisement(&self, channel: RadioChannel) {
+        let Some(config) = self.connectable_config.get() else {
+            return;
+        };
+        self.kernel_adv_state
+            .set(Some(BLEState::Advertising(channel)));
+        self.kernel_tx.take().map(|buf| {
+            let len = build_connectable_adv_pdu(buf, &config);
+            self.radio.transmit_advertisement(buf, len, channel);
+        });
     }
 
     // Determines which app timer will expire next and sets the underlying alarm
@@ -381,6 +533,17 @@ where
         let mut next_ref = u32::MAX;
         let mut next_dt = u32::MAX;
         let mut next_dist = u32::MAX;
+
+        if let Expiration::Enabled(reference, dt) = self.kernel_adv_expiration.get() {
+            let exp = reference.wrapping_add(dt);
+            let t_dist = exp.wrapping_sub(now.into_u32());
+            if next_dist > t_dist {
+                next_ref = reference;
+                next_dt = dt;
+                next_dist = t_dist;
+            }
+        }
+
         for app in self.app.iter() {
             app.enter(|app, _| match app.alarm_data.expiration {
                 Expiration::Enabled(reference, dt) => {
@@ -399,6 +562,19 @@ where
             self.alarm
                 .set_alarm(A::Ticks::from(next_ref), A::Ticks::from(next_dt));
         }
+    }
+}
+
+// A connection ending frees the radio, so go back to advertising and let the
+// device be found and reconnected without a reset.
+impl<'a, B, A> DisconnectClient for BLE<'a, B, A>
+where
+    B: ble_advertising::BleAdvertisementDriver<'a> + ble_advertising::BleConfig,
+    A: kernel::hil::time::Alarm<'a>,
+{
+    fn connection_lost(&self) {
+        self.busy.set(false);
+        self.resume_connectable_advertising();
     }
 }
 
@@ -422,6 +598,42 @@ where
     // recently performed an operation.
     fn alarm(&self) {
         let now = self.alarm.now();
+
+        if let Expiration::Enabled(reference, dt) = self.kernel_adv_expiration.get() {
+            let exp = A::Ticks::from(reference.wrapping_add(dt));
+            let t0 = A::Ticks::from(reference);
+            if !now.within_range(t0, exp) {
+                self.kernel_adv_expiration.set(Expiration::Disabled);
+                match self.kernel_adv_state.get() {
+                    // The listening window closed without a `CONNECT_IND`, so
+                    // advertise on the next channel.
+                    Some(BLEState::AdvertisingRx(channel)) => {
+                        let _ = self.radio.stop_receive();
+                        match channel {
+                            RadioChannel::AdvertisingChannel37 => {
+                                self.send_kernel_advertisement(RadioChannel::AdvertisingChannel38);
+                            }
+                            RadioChannel::AdvertisingChannel38 => {
+                                self.send_kernel_advertisement(RadioChannel::AdvertisingChannel39);
+                            }
+                            // All three channels done; pause before the next round.
+                            _ => {
+                                let delay =
+                                    CONNECTABLE_ADV_INTERVAL_MS * A::Frequency::frequency() / 1000;
+                                self.kernel_adv_expiration
+                                    .set(Expiration::Enabled(now.into_u32(), delay));
+                                self.kernel_adv_state.set(Some(BLEState::AdvertisingIdle));
+                            }
+                        }
+                    }
+                    // The pause is over; start the next round.
+                    Some(BLEState::AdvertisingIdle) => {
+                        self.send_kernel_advertisement(RadioChannel::AdvertisingChannel37);
+                    }
+                    _ => {}
+                }
+            }
+        }
 
         self.app.each(|processid, app, kernel_data| {
             if let Expiration::Enabled(reference, dt) = app.alarm_data.expiration {
@@ -483,6 +695,41 @@ where
     A: kernel::hil::time::Alarm<'a>,
 {
     fn receive_event(&self, buf: &'static mut [u8], len: u8, result: Result<(), ErrorCode>) {
+        // A central answering our advertisement with a `CONNECT_IND` ends
+        // advertising and starts a connection.
+        if result.is_ok()
+            && (len as usize) >= CONNECT_IND_LEN
+            && (buf[0] & 0x0F) == CONNECT_IND
+            && matches!(
+                self.kernel_adv_state.get(),
+                Some(BLEState::AdvertisingRx(_))
+            )
+        {
+            if let Some(params) = parse_connect_ind(&buf[..len as usize]) {
+                self.kernel_adv_state.set(None);
+                self.kernel_adv_expiration.set(Expiration::Disabled);
+                self.busy.set(false);
+                self.setup_client
+                    .map(|client| client.connect_ind_received(&params));
+                return;
+            }
+        }
+
+        // Anything else arriving in a listening window is most likely a
+        // `SCAN_REQ`: a central doing an active scan sends one after seeing an
+        // advertisement, and will not report the device until it gets a
+        // response. We cannot answer one in software within the inter-frame
+        // space, but we can at least stay on the channel, so the central does
+        // not see the device vanish and can still choose to connect. Only the
+        // timer moves us on to the next channel.
+        // TODO: support SCAN_REQ responses
+        if self.receiving_app.is_none() {
+            if let Some(BLEState::AdvertisingRx(channel)) = self.kernel_adv_state.get() {
+                self.radio.receive_advertisement(channel);
+                return;
+            }
+        }
+
         self.receiving_app.map(|processid| {
             let _ = self.app.enter(processid, |app, kernel_data| {
                 // Validate the received data, because ordinary BLE packets can be bigger than 39
@@ -556,6 +803,22 @@ where
     // re-transmissions for invalid CRCs
     fn transmit_event(&self, buf: &'static mut [u8], _crc_ok: Result<(), ErrorCode>) {
         self.kernel_tx.replace(buf);
+
+        // Kernel-driven connectable advertising: having just advertised, listen
+        // on the same channel for a central's reply.
+        if self.sending_app.is_none() {
+            if let Some(BLEState::Advertising(channel)) = self.kernel_adv_state.get() {
+                let window = CONNECT_IND_WINDOW_MS * A::Frequency::frequency() / 1000;
+                self.kernel_adv_expiration
+                    .set(Expiration::Enabled(self.alarm.now().into_u32(), window));
+                self.kernel_adv_state
+                    .set(Some(BLEState::AdvertisingRx(channel)));
+                self.radio.receive_advertisement(channel);
+                self.reset_active_alarm();
+                return;
+            }
+        }
+
         self.sending_app.map(|processid| {
             let _ = self.app.enter(processid, |app, kernel_data| {
                 match app.process_status {
@@ -720,5 +983,88 @@ where
 
     fn allocate_grant(&self, processid: ProcessId) -> Result<(), kernel::process::Error> {
         self.app.enter(processid, |_, _| {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `CONNECT_IND` with recognisable values in every LLData field.
+    fn connect_ind() -> [u8; CONNECT_IND_LEN] {
+        let mut pdu = [0u8; CONNECT_IND_LEN];
+        pdu[0] = CONNECT_IND;
+        pdu[1] = 34;
+        // InitA occupies bytes 2..8 and AdvA bytes 8..14; LLData follows.
+        pdu[14..18].copy_from_slice(&0xAF9A_B4C6u32.to_le_bytes()); // access address
+        pdu[18] = 0x11; // CRCInit, little endian
+        pdu[19] = 0x22;
+        pdu[20] = 0x33;
+        pdu[21] = 3; // WinSize, units of 1.25 ms
+        pdu[22..24].copy_from_slice(&5u16.to_le_bytes()); // WinOffset
+        pdu[24..26].copy_from_slice(&24u16.to_le_bytes()); // Interval
+        pdu[26..28].copy_from_slice(&4u16.to_le_bytes()); // Latency
+        pdu[28..30].copy_from_slice(&500u16.to_le_bytes()); // Timeout, units of 10 ms
+        pdu[30..35].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0x1F]); // all 37 channels
+        pdu[35] = 0xE5; // SCA in the top three bits, hop increment in the low five
+        pdu
+    }
+
+    #[test]
+    fn connect_ind_fields_are_decoded() {
+        let params = parse_connect_ind(&connect_ind()).expect("should parse");
+        assert_eq!(params.access_address, 0xAF9A_B4C6);
+        assert_eq!(params.crc_init, 0x0033_2211);
+        assert_eq!(params.win_size_us, 3 * 1250);
+        assert_eq!(params.win_offset_us, 5 * 1250);
+        assert_eq!(params.conn_interval_us, 24 * 1250);
+        assert_eq!(params.slave_latency, 4);
+        assert_eq!(params.supervision_timeout_ms, 5000);
+        assert_eq!(params.channel_map, (1u64 << 37) - 1);
+        // Only the low five bits are the hop increment: 0xE5 & 0x1F == 5.
+        assert_eq!(params.hop_increment, 5);
+    }
+
+    #[test]
+    fn short_connect_ind_is_rejected() {
+        let pdu = connect_ind();
+        assert!(parse_connect_ind(&pdu[..CONNECT_IND_LEN - 1]).is_none());
+        assert!(parse_connect_ind(&[]).is_none());
+    }
+
+    #[test]
+    fn advertisement_is_well_formed() {
+        let config = ConnectableAdvConfig {
+            address: [0xC0, 0xFF, 0xEE, 0xBE, 0xEF, 0x42],
+            name: "Tock",
+        };
+        let mut buf = [0u8; PACKET_LENGTH];
+        let len = build_connectable_adv_pdu(&mut buf, &config);
+
+        // Connectable undirected advertising with a random address.
+        assert_eq!(buf[0] & 0x0F, ADV_IND);
+        assert_eq!(buf[0] & 0x40, 0x40);
+        // The length field covers everything but the two header bytes.
+        assert_eq!(buf[1] as usize, len - 2);
+        // The address goes out least significant byte first.
+        assert_eq!(&buf[2..8], &[0x42, 0xEF, 0xBE, 0xEE, 0xFF, 0xC0]);
+        // Flags, then the complete local name.
+        assert_eq!(&buf[8..11], &[2, 0x01, 0x06]);
+        assert_eq!(buf[11] as usize, "Tock".len() + 1);
+        assert_eq!(buf[12], 0x09);
+        assert_eq!(&buf[13..17], b"Tock");
+        assert_eq!(len, 17);
+    }
+
+    #[test]
+    fn long_name_is_truncated_to_fit() {
+        let config = ConnectableAdvConfig {
+            address: [0xC0, 0, 0, 0, 0, 1],
+            name: "a name that is far too long to fit in an advertisement",
+        };
+        let mut buf = [0u8; PACKET_LENGTH];
+        let len = build_connectable_adv_pdu(&mut buf, &config);
+        assert!(len <= PACKET_LENGTH);
+        assert_eq!(buf[11] as usize, MAX_DEVICE_NAME_LEN + 1);
     }
 }
