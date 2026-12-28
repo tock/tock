@@ -1,0 +1,79 @@
+STM32WL Series MicroControllers
+===============================
+
+Peripheral drivers shared by the ST STM32WL microcontrollers, which combine an
+Arm Cortex-M4 and a sub-GHz radio.
+
+| Crate                                  | Chips                     | Board                                                 |
+|----------------------------------------|---------------------------|-------------------------------------------------------|
+| [stm32wl5x](../stm32wl5x/README.md)     | STM32WL55xx, STM32WL54xx  | [NUCLEO-WL55JC](../../boards/nucleo_wl55jc/README.md) |
+| [stm32wle5jc](../stm32wle5jc/README.md) | STM32WLE5JC               | [LoRa E5 Mini](../../boards/lora_e5_mini/README.md)   |
+
+The chip crates contain the limits of the chip and the interrupt vector table.
+
+## Status
+
+The clock code has unit tests that run on the host. HSI16, the PLL, GPIO, EXTI,
+USART2 and TIM2 have been tested on a NUCLEO-WL55JC. The other drivers, including
+I2C, SPI and the sub-GHz radio, have not been tested on hardware yet.
+
+| Peripheral               | Status        | Notes                                              |
+|--------------------------|---------------|----------------------------------------------------|
+| Clocks (MSI, HSI16, HSE) | Implemented   | Up to 48 MHz, sets the flash latency               |
+| PLL                      | Implemented   | P, Q and R outputs                                 |
+| GPIO, EXTI, SYSCFG       | Implemented   | Pin interrupts on both edges                       |
+| USART1, USART2           | Implemented   | Interrupt-driven, 8N1 only                         |
+| TIM2                     | Implemented   | Used for alarms                                    |
+| I2C1, I2C2, I2C3         | Implemented   | Controller mode only                               |
+| SPI1, SPI2S2             | Implemented   | Controller mode only, no I2S                       |
+| Sub-GHz radio            | Partial       | SPI, interrupt and busy signals, no radio protocol |
+| LPUART1, LPTIM, RTC      | Not supported |                                                    |
+| ADC, DAC, DMA            | Not supported |                                                    |
+| AES, PKA, RNG            | Not supported |                                                    |
+| Flash programming        | Not supported | Only the latency is configured                     |
+| Low-power modes          | Not supported |                                                    |
+| Cortex-M0+ (CPU2), IPCC  | Not supported |                                                    |
+
+## Clocks
+
+After a reset, the system clock is MSI at 4 MHz. This runs it at 48 MHz, from
+HSI16 and the PLL:
+
+```rust
+clocks.hsi.enable()?;
+clocks.pll.configure(
+    PllSource::HSI16,
+    PllTargets {
+        r_mhz: Some(48),
+        ..Default::default()
+    },
+    0, // Maximum frequency error, in ppm
+)?;
+clocks.set_sys_clock_source(SysClockSource::PLLRCLK)?;
+```
+
+Configure the clocks before the peripherals. The drivers compute their baud
+rates and prescalers from the clock frequency at the time they are configured.
+
+## Running the tests
+
+The unit tests run on the host, no board is needed. From this directory:
+
+```bash
+$ cargo test --lib
+```
+
+## Code layout
+
+| Path                 | Content                                                    |
+|----------------------|------------------------------------------------------------|
+| `src/chip.rs`        | `Chip` implementation, default peripherals and interrupts  |
+| `src/chip_specific/` | Traits for the limits of a chip, implemented by its crate  |
+| `src/clocks/`        | Clock tree: oscillators, PLL and peripheral clocks         |
+| `src/rcc/`           | RCC registers, only used by `src/clocks/`                  |
+| `src/tests.rs`       | Host unit tests                                            |
+| `src/*.rs`           | Peripheral drivers                                         |
+
+## Links
+
+* [Reference manual (RM0453)](https://www.st.com/resource/en/reference_manual/rm0453-stm32wl5x-advanced-armbased-32bit-mcus-with-subghz-radio-solution-stmicroelectronics.pdf)

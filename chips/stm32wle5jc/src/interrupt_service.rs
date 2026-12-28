@@ -3,10 +3,10 @@
 // Copyright Tock Contributors 2025.
 
 use crate::chip_specs::Stm32wle5jcSpecs;
-use stm32wle5xx::chip::Stm32wle5xxDefaultPeripherals;
+use stm32wlxx::chip::Stm32wlxxDefaultPeripherals;
 
 pub struct Stm32wle5jcDefaultPeripherals<'a> {
-    pub stm32wle: Stm32wle5xxDefaultPeripherals<'a, Stm32wle5jcSpecs>,
+    pub stm32wle: Stm32wlxxDefaultPeripherals<'a, Stm32wle5jcSpecs>,
 }
 
 impl<'a> Stm32wle5jcDefaultPeripherals<'a> {
@@ -16,7 +16,7 @@ impl<'a> Stm32wle5jcDefaultPeripherals<'a> {
         syscfg: &'a crate::syscfg::Syscfg,
     ) -> Self {
         Self {
-            stm32wle: Stm32wle5xxDefaultPeripherals::new(clocks, exti, syscfg),
+            stm32wle: Stm32wlxxDefaultPeripherals::new(clocks, exti, syscfg),
         }
     }
     // Necessary for setting up circular dependencies & registering deferred

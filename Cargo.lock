@@ -1227,6 +1227,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nucleo_wl55jc"
+version = "0.2.4-dev"
+dependencies = [
+ "capsules-core",
+ "capsules-system",
+ "components",
+ "cortexm4",
+ "kernel",
+ "stm32wl5x",
+ "tock_build_scripts",
+]
+
+[[package]]
 name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1922,16 +1935,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "stm32wl5x"
+version = "0.2.4-dev"
+dependencies = [
+ "cortexm4",
+ "kernel",
+ "stm32wlxx",
+]
+
+[[package]]
 name = "stm32wle5jc"
 version = "0.2.4-dev"
 dependencies = [
  "cortexm4",
  "kernel",
- "stm32wle5xx",
+ "stm32wlxx",
 ]
 
 [[package]]
-name = "stm32wle5xx"
+name = "stm32wlxx"
 version = "0.2.4-dev"
 dependencies = [
  "cortexm4",

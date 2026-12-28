@@ -11,7 +11,7 @@ edition.workspace = true
 [dependencies]
 cortexm4 = { path = "../../arch/cortex-m4" }
 kernel = { path = "../../kernel" }
-stm32wle5xx = { path = "../stm32wle5xx"}
+stm32wlxx = { path = "../stm32wlxx" }
 
 [lints]
 workspace = true
