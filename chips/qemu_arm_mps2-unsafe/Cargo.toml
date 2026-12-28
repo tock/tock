@@ -13,6 +13,7 @@ cortexm = { path = "../../arch/cortex-m" }
 cortexv7m = { path = "../../arch/cortex-v7m" }
 kernel = { path = "../../kernel" }
 qemu_arm_mps2 = { path = "../qemu_arm_mps2" }
+tock-registers-v0 = { features = ["register_types"], workspace = true }
 
 [lints]
 workspace = true

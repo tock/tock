@@ -8,6 +8,7 @@ use core::fmt::Write;
 
 use cortexm::CortexMVariant;
 use kernel::platform::chip::InterruptService;
+use tock_registers_v0::Mmio32;
 
 use crate::addresses;
 
@@ -22,11 +23,19 @@ pub struct QemuArmMps2Chip<'a, V: CortexMVariant, I: InterruptService + 'a> {
 impl<'a, V: CortexMVariant, I: InterruptService + 'a> QemuArmMps2Chip<'a, V, I> {
     /// # Safety
     ///
-    /// Must only be called once, as it takes ownership of the MPU and
-    /// syscall-boundary hardware state.
+    /// 1. Must only be called once, as it takes ownership of the MPU and
+    ///    syscall-boundary hardware state.
+    /// 2. May only called on a ARM MPS2 ANXXX chip.
     pub unsafe fn new(interrupt_service: &'a I) -> Self {
+        let mpu = Mmio32::from_addr(addresses::MPU_BASE);
         Self {
-            mpu: unsafe { Mps2Mpu::new(addresses::MPU_BASE) },
+            // Safety:
+            // 1. The caller promised this is an ARM MPS2 ANXXX chip, and
+            //    addresses::MPU_BASE is the address of a valid MPU on that
+            //    chip.
+            // 2. The caller promised this will only be called once and nothing
+            //    else will touch the MPU.
+            mpu: unsafe { Mps2Mpu::new(mpu) },
             userspace_kernel_boundary: cortexm::syscall::SysCall::new(),
             interrupt_service,
         }
