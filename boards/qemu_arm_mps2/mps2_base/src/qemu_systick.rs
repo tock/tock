@@ -69,9 +69,14 @@ pub struct QemuMps2SysTick {
 }
 
 impl QemuMps2SysTick {
-    pub fn new() -> Self {
+    /// # Safety
+    ///
+    /// This must be a QEMU-emulated MPS2 chip.
+    pub unsafe fn new() -> Self {
         Self {
-            inner: SysTick::new_fixed_mhz(),
+            // The caller guaranteed this is a QEMU-emulated MPS2, and the MPS2
+            // is a Cortex-M chip.
+            inner: unsafe { SysTick::new_fixed_mhz() },
         }
     }
 }
