@@ -42,6 +42,9 @@ use crate::utilities::capability_ptr::{CapabilityPtr, CapabilityPtrPermissions};
 ///   where the app has put the start of its heap. This is not strictly
 ///   necessary for correct operation, but allows for better debugging if the
 ///   app crashes.
+/// - `12`: Make the first r1 bytes of the app's RAM read and execute only.
+///   This lets an app run code it copied to the start of its RAM. An app can
+///   only do this once, and it is only supported for relocatable applications.
 pub(crate) fn memop(process: &dyn Process, op_type: usize, r1: usize) -> SyscallReturn {
     match op_type {
         // Op Type 0: BRK
@@ -205,6 +208,12 @@ pub(crate) fn memop(process: &dyn Process, op_type: usize, r1: usize) -> Syscall
             process.update_heap_start_pointer(r1 as *const u8);
             SyscallReturn::Success
         }
+
+        // Op Type 12: Make the start of the app's RAM read and execute only.
+        12 => match process.seal_code(r1) {
+            Ok(()) => SyscallReturn::Success,
+            Err(e) => SyscallReturn::Failure(e),
+        },
 
         _ => SyscallReturn::Failure(ErrorCode::NOSUPPORT),
     }

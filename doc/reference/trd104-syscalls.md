@@ -909,7 +909,7 @@ to r0-r3 on CortexM and a0-a3 on RISC-V.
 | unused                 | r3       |          |
 
 The operation argument specifies which memory operation to perform. There
-are 12:
+are 13:
 
 | Memop Operation | Operation                                               | Success          |
 |-----------------|---------------------------------------------------------|------------------|
@@ -925,6 +925,7 @@ are 12:
 | 9               | Get end address of a writeable flash region             | Success with u32 |
 | 10              | Set the start of the process stack                      | Success          |
 | 11              | Set the start of the process heap                       | Success          |
+| 12              | Make the start of process RAM read and execute only     | Success          |
 
 The success return variant is Memop class system call specific and
 specified in the table above. All Memop class system calls have a
