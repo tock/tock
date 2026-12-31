@@ -26,6 +26,12 @@ pub struct ListIterator<'a, T: 'a + ?Sized + ListNode<'a, T>> {
     cur: Option<&'a T>,
 }
 
+impl<'a, T: 'a + ?Sized + ListNode<'a, T>> Clone for ListIterator<'a, T> {
+    fn clone(&self) -> Self {
+        Self { cur: self.cur }
+    }
+}
+
 impl<'a, T: ?Sized + ListNode<'a, T>> Iterator for ListIterator<'a, T> {
     type Item = &'a T;
 

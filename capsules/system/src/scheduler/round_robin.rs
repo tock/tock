@@ -54,6 +54,9 @@ pub struct RoundRobinSched<'a> {
     time_remaining: Cell<u32>,
     timeslice_length: u32,
     pub processes: List<'a, RoundRobinProcessNode<'a>>,
+    /// The index in `processes` of the first process to consider next. This can be
+    /// one past the end, which is equivalent to 0.
+    next_index: Cell<usize>,
     last_rescheduled: Cell<bool>,
 }
 
@@ -69,6 +72,7 @@ impl<'a> RoundRobinSched<'a> {
             time_remaining: Cell::new(time_us),
             timeslice_length: time_us,
             processes: List::new(),
+            next_index: Cell::new(0),
             last_rescheduled: Cell::new(false),
         }
     }
@@ -76,43 +80,25 @@ impl<'a> RoundRobinSched<'a> {
 
 impl<C: Chip> Scheduler<C> for RoundRobinSched<'_> {
     fn next(&self) -> SchedulingDecision {
-        let mut first_head = None;
+        // Find the first ready process, starting from `next_index` and wrapping
+        // around at the end.
+        let start = self.next_index.get();
         let mut next = None;
-
-        // Find the first ready process in the queue. Place any *empty* process slots,
-        // or not-ready processes, at the back of the queue.
-        while let Some(node) = self.processes.head() {
-            // Ensure we do not loop forever if all processes are not ready
-            match first_head {
-                None => first_head = Some(node),
-                Some(first_head) => {
-                    // We made a full iteration and nothing was ready. Try to sleep instead
-                    if core::ptr::eq(first_head, node) {
-                        return SchedulingDecision::TrySleep;
-                    }
-                }
-            }
-            match node.proc.get() {
-                Some(proc) => {
-                    if proc.ready() {
-                        next = Some(proc.processid());
-                        break;
-                    }
-                    self.processes.push_tail(self.processes.pop_head().unwrap());
-                }
-                None => {
-                    self.processes.push_tail(self.processes.pop_head().unwrap());
+        let it = self.processes.iter().enumerate();
+        for (i, node) in it.clone().skip(start).chain(it.take(start)) {
+            if let Some(proc) = node.proc.get() {
+                if proc.ready() {
+                    next = Some((i, proc.processid()));
+                    break;
                 }
             }
         }
 
-        let next = match next {
-            Some(p) => p,
-            None => {
-                // No processes on the system
-                return SchedulingDecision::TrySleep;
-            }
+        let Some((index, next)) = next else {
+            // No process is ready. Try to sleep instead.
+            return SchedulingDecision::TrySleep;
         };
+        self.next_index.set(index);
 
         let timeslice = if self.last_rescheduled.get() {
             self.time_remaining.get()
@@ -143,7 +129,7 @@ impl<C: Chip> Scheduler<C> for RoundRobinSched<'_> {
         };
         self.last_rescheduled.set(reschedule);
         if !reschedule {
-            self.processes.push_tail(self.processes.pop_head().unwrap());
+            self.next_index.set(self.next_index.get() + 1);
         }
     }
 }
