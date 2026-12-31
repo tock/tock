@@ -2,20 +2,47 @@
 // SPDX-License-Identifier: Apache-2.0 OR MIT
 // Copyright Tock Contributors 2026.
 
-//! SHA-1 and SHA-256 using the HASH-AES (HASHCRYPT) engine of the LPC55S6x.
+//! SHA-1, SHA-256 and AES using the HASH-AES (HASHCRYPT) engine of the
+//! LPC55S6x. This module implements the digest HIL; the AES part is in
+//! the `aes` submodule.
 //!
 //! The engine hashes 512-bit blocks (UM11126, Section 48.14.14). Runs of
 //! full blocks that start at a word-aligned address are read by the engine
-//! itself as an AHB bus master (`MEMADDR`/`MEMCTRL`), up to 2047 blocks per
-//! run with a single interrupt at the end. Everything else (partial blocks,
-//! unaligned data and the padding) is buffered and written by the CPU to
-//! `INDATA` whenever `STATUS.WAITING` is set. Message padding is done in
-//! software, so data can be added in chunks of any size and alignment.
+//! itself as an AHB bus master (`MEMADDR`/`MEMCTRL`) if they are in SRAM0 or
+//! SRAMX, up to 2047 blocks per run with a single interrupt at the end.
+//! Everything else (partial blocks, data elsewhere or unaligned, and the
+//! padding) is buffered and written by the CPU to `INDATA` whenever
+//! `STATUS.WAITING` is set. Message padding is done in software, so data can
+//! be added in chunks of any size and alignment.
 //!
-//! Unlike some other NXP parts, the LPC55S6x HASHCRYPT block cannot reload
-//! an intermediate digest, so the running hash lives only in the hardware.
-//! Only one hash can be in progress at a time, and nothing else (e.g. an AES
-//! driver) may use the block while a hash is in progress.
+//! ## Sharing the engine between SHA and AES
+//!
+//! The engine does either SHA or AES at a time. Unlike some other NXP parts,
+//! the LPC55S6x HASHCRYPT block cannot reload an intermediate digest, so a
+//! running hash lives only in the hardware and cannot be interrupted. AES
+//! state, in contrast, is easily kept in software. The two are therefore not
+//! treated alike:
+//!
+//! - A hash keeps the engine from its first block until it is finished or
+//!   cleared, possibly over many `add_data` calls.
+//! - AES borrows the engine for one short batch at a time, within a single
+//!   deferred call (see [`aes`]). SHA thus never finds the engine in use.
+//! - A `crypt()` during a hash is accepted and waits for the hash to end. It
+//!   then gets a batch before the client of the hash is called, so that
+//!   back-to-back hashes cannot starve it.
+//!
+//! No separate record of who uses the engine is needed: `CTRL.MODE` is only
+//! non-zero outside of an AES batch if a hash is in progress.
+//!
+//! A client must not wait for an AES operation before finishing a hash it has
+//! started, as the AES operation waits for that hash.
+//!
+//! Alternatives considered: letting the board select one function would leave
+//! the other unused, although nothing outside the chip depends on the choice.
+//! Returning `BUSY` to one client because of an unrelated one is not expected
+//! by the users of these HILs, which do not retry.
+//!
+//! ## Digest lengths
 //!
 //! The same driver implements the digest HIL for both `DIGEST_LEN = 20`
 //! (SHA-1) and `DIGEST_LEN = 32` (SHA-256). The algorithm is selected with
@@ -26,6 +53,7 @@
 //! `Clock::start_hashcrypt_clock`.
 
 use core::cell::Cell;
+use core::ops::Range;
 use cortexm33::dma_fence::CortexMDmaFence;
 use kernel::ErrorCode;
 use kernel::deferred_call::{DeferredCall, DeferredCallClient};
@@ -39,6 +67,8 @@ use tock_registers_v0::registers::{ReadOnly, ReadWrite, WriteOnly};
 use tock_registers_v0::{register_bitfields, register_structs};
 
 use crate::clocks::Clock;
+
+mod aes;
 
 register_structs! {
     /// HASH-AES (HASHCRYPT)
@@ -64,7 +94,7 @@ register_structs! {
         (0x040 => digest: [ReadOnly<u32>; 8]),
         (0x060 => _reserved1),
         /// Crypto settings for AES and Salsa and ChaCha
-        (0x080 => cryptcfg: ReadWrite<u32>),
+        (0x080 => cryptcfg: ReadWrite<u32, CRYPTCFG::Register>),
         /// Returns the configuration of this block in this chip
         (0x084 => config: ReadOnly<u32>),
         (0x088 => _reserved2),
@@ -119,6 +149,43 @@ MEMCTRL [
     MASTER OFFSET(0) NUMBITS(1) [],
     /// Number of 512-bit blocks to copy starting at MEMADDR.
     COUNT OFFSET(16) NUMBITS(11) []
+],
+CRYPTCFG [
+    /// Read the AES output most significant word first.
+    MSW1ST_OUT OFFSET(0) NUMBITS(1) [],
+    /// Swap the bytes in each word of the key.
+    SWAPKEY OFFSET(1) NUMBITS(1) [],
+    /// Swap the bytes in each word of the data and IV.
+    SWAPDAT OFFSET(2) NUMBITS(1) [],
+    /// Load the key, IV and data most significant word first.
+    MSW1ST OFFSET(3) NUMBITS(1) [],
+    /// AES cipher mode.
+    AESMODE OFFSET(4) NUMBITS(2) [
+        Ecb = 0,
+        Cbc = 1,
+        Ctr = 2
+    ],
+    /// AES direction (ECB and CBC only).
+    AESDECRYPT OFFSET(6) NUMBITS(1) [
+        Encrypt = 0,
+        Decrypt = 1
+    ],
+    /// Use the hidden secret key from the PUF instead of a user key.
+    AESSECRET OFFSET(7) NUMBITS(1) [],
+    /// AES key size.
+    AESKEYSZ OFFSET(8) NUMBITS(2) [
+        Bits128 = 0,
+        Bits192 = 1,
+        Bits256 = 2
+    ],
+    /// Half-word position of the 16-bit counter in the IV (CTR mode).
+    AESCTRPOS OFFSET(10) NUMBITS(3) [],
+    /// Last block of an ICB-AES stream.
+    STREAMLAST OFFSET(16) NUMBITS(1) [],
+    /// ICB-AES counter size.
+    ICBSZ OFFSET(20) NUMBITS(2) [],
+    /// ICB-AES stream size.
+    ICBSTRM OFFSET(22) NUMBITS(2) []
 ]
 ];
 
@@ -208,6 +275,51 @@ struct MasterRun {
     blocks: usize,
 }
 
+/// Memory the engine can read as bus master: SRAMX and SRAM0 (UM11126,
+/// Sections 2.1.5 and 48.14.7).
+const MASTER_REGIONS: [Range<usize>; 2] = [0x0400_0000..0x0400_8000, 0x2000_0000..0x2001_0000];
+
+/// Whether the engine can read `data` as bus master.
+fn can_master(data: &[u8]) -> bool {
+    let Range { start, end } = data.as_ptr_range();
+    let (start, end) = (start.addr(), end.addr());
+    start.is_multiple_of(4)
+        && MASTER_REGIONS
+            .iter()
+            .any(|region| region.start <= start && end <= region.end)
+}
+
+/// Operations used by both the SHA driver in this module and the AES driver
+/// in [`aes`].
+impl HashcryptRegisters {
+    /// Whether the engine holds a hash in progress. AES disables the engine at
+    /// the end of every batch, so outside of a batch any other mode is a hash.
+    fn is_hashing(&self) -> bool {
+        !self.ctrl.matches_all(CTRL::MODE::Disabled)
+    }
+
+    /// Let the engine read `blocks` blocks of the current mode from `addr`. The
+    /// engine must be waiting for data and `can_master` must hold for the
+    /// blocks. The caller must have made their contents visible to the engine
+    /// with a DMA fence, and they must stay in place until the engine has read
+    /// them or is disabled.
+    fn start_master(&self, addr: usize, blocks: usize) {
+        self.memaddr.set(addr as u32);
+        self.memctrl
+            .write(MEMCTRL::MASTER::SET + MEMCTRL::COUNT.val(blocks as u32));
+    }
+
+    /// Disable the engine and its interrupts, discarding whatever state it
+    /// holds.
+    fn disable(&self) {
+        self.intenclr
+            .write(INT::WAITING::SET + INT::DIGEST::SET + INT::ERROR::SET);
+        self.memctrl.write(MEMCTRL::MASTER::CLEAR);
+        self.ctrl.write(CTRL::MODE::Disabled);
+        self.status.write(STATUS::ERROR::SET);
+    }
+}
+
 /// Clients and the digest buffer for one digest length.
 struct Clients<'a, const L: usize> {
     data: OptionalCell<&'a dyn digest::ClientData<L>>,
@@ -251,11 +363,11 @@ pub struct Hashcrypt<'a> {
     block_len: Cell<usize>,
     /// Total message length in bytes.
     total_len: Cell<u64>,
-    /// Whether the engine has been started (NEW_HASH written) for this hash.
-    started: Cell<bool>,
 
     clients20: Clients<'a, SHA1_DIGEST_LEN>,
     clients32: Clients<'a, SHA256_DIGEST_LEN>,
+
+    aes: aes::Aes<'a>,
 }
 
 impl<'a> Hashcrypt<'a> {
@@ -274,13 +386,13 @@ impl<'a> Hashcrypt<'a> {
             block: MapCell::new([0; BLOCK_LEN]),
             block_len: Cell::new(0),
             total_len: Cell::new(0),
-            started: Cell::new(false),
             clients20: Clients::new(),
             clients32: Clients::new(),
+            aes: aes::Aes::new(fence),
         }
     }
 
-    /// Whether a new operation can be started.
+    /// Check that a new hash operation can be started.
     fn check_ready(&self) -> Result<(), ErrorCode> {
         if !self.clocks.is_hashcrypt_clock_enabled() {
             Err(ErrorCode::OFF)
@@ -293,7 +405,7 @@ impl<'a> Hashcrypt<'a> {
 
     /// Start a new hash in the engine, if not already started.
     fn ensure_started(&self) {
-        if !self.started.get() {
+        if !self.registers.is_hashing() {
             let mode = match self.mode.get() {
                 Mode::Sha1 => CTRL::MODE::Sha1,
                 Mode::Sha256 => CTRL::MODE::Sha256,
@@ -302,7 +414,6 @@ impl<'a> Hashcrypt<'a> {
             // otherwise the new mode does not work correctly.
             self.registers.ctrl.write(CTRL::NEW_HASH::SET);
             self.registers.ctrl.write(mode + CTRL::NEW_HASH::SET);
-            self.started.set(true);
         }
     }
 
@@ -371,18 +482,13 @@ impl<'a> Hashcrypt<'a> {
     }
 
     /// Number of blocks of `data` that the engine can read as bus master: the
-    /// full blocks at the start of the active range, if it is word aligned.
+    /// full blocks at the start of the active range, if it can access them.
     fn master_run_len(&self) -> Option<usize> {
-        self.data
-            .map(|data| {
-                let blocks = data.len() / BLOCK_LEN;
-                if blocks > 0 && data.as_ptr().addr().is_multiple_of(4) {
-                    Some(core::cmp::min(blocks, MAX_MASTER_BLOCKS))
-                } else {
-                    None
-                }
-            })
-            .flatten()
+        self.data.and_then(|data| {
+            let blocks = core::cmp::min(data.len() / BLOCK_LEN, MAX_MASTER_BLOCKS);
+            let run = data[..].get(..blocks * BLOCK_LEN)?;
+            (blocks > 0 && can_master(run)).then_some(blocks)
+        })
     }
 
     /// Let the engine read `blocks` blocks from the start of `data`. The
@@ -397,11 +503,10 @@ impl<'a> Hashcrypt<'a> {
         // starts the run. The engine only reads the buffer, and it is only
         // moved back into `self.data` once the engine has stopped.
         let data = DmaSubSliceMutImmut::new(data, self.fence);
-        regs.memaddr.set(data.ptr_addr() as u32);
+        let addr = data.ptr_addr();
         self.master_run.replace(MasterRun { data, blocks });
         regs.intenclr.write(INT::WAITING::SET);
-        regs.memctrl
-            .write(MEMCTRL::MASTER::SET + MEMCTRL::COUNT.val(blocks as u32));
+        regs.start_master(addr, blocks);
         // DIGEST is level sensitive, so enabling it after the run started
         // cannot miss the end of the run.
         regs.intenset.write(INT::DIGEST::SET + INT::ERROR::SET);
@@ -468,21 +573,27 @@ impl<'a> Hashcrypt<'a> {
         }
     }
 
-    /// Disable the engine and discard the hash state.
+    /// Disable the engine and discard the hash state. A waiting AES operation
+    /// continues from the deferred call.
     fn reset_hash(&self) {
-        let regs = self.registers;
-        regs.intenclr
-            .write(INT::WAITING::SET + INT::DIGEST::SET + INT::ERROR::SET);
-        regs.memctrl.write(MEMCTRL::MASTER::CLEAR);
-        regs.ctrl.write(CTRL::MODE::Disabled);
-        regs.status.write(STATUS::ERROR::SET);
+        self.registers.disable();
         // The engine is stopped, so a cancelled or failed run can return the
         // data to the client.
         self.end_master_run();
         self.block.map(|block| block.fill(0));
         self.block_len.set(0);
         self.total_len.set(0);
-        self.started.set(false);
+        if self.aes.is_busy() {
+            self.deferred_call.set();
+        }
+    }
+
+    /// Reset after a completed hash, before its client is called. The client
+    /// may start the next hash right away, so a waiting AES operation gets its
+    /// turn first. Its callback is left to the deferred call.
+    fn end_hash(&self) {
+        self.reset_hash();
+        self.aes.advance(&self.registers);
     }
 
     /// Check whether `len` bytes of data can be added.
@@ -633,8 +744,7 @@ impl<'a> Hashcrypt<'a> {
                 }
                 diff == 0
             });
-            // The hash is complete; start a new one for the next operation.
-            self.reset_hash();
+            self.end_hash();
             clients
                 .verify
                 .map(|client| client.verification_done(result, buf));
@@ -644,7 +754,7 @@ impl<'a> Hashcrypt<'a> {
                     *out = word.get().to_be_bytes();
                 }
             }
-            self.reset_hash();
+            self.end_hash();
             clients.hash.map(|client| client.hash_done(result, buf));
         }
     }
@@ -695,6 +805,9 @@ impl DeferredCallClient for Hashcrypt<'_> {
     fn handle_deferred_call(&self) {
         if let Op::Done { kind, result } = self.op.get() {
             self.complete(kind, result);
+        }
+        if self.aes.service(&self.registers) {
+            self.deferred_call.set();
         }
     }
 
