@@ -164,10 +164,12 @@ pub fn panic_print<PW: PanicWriter, C: Chip, PP: ProcessPrinter>(
     nop: &dyn Fn(),
     panic_resources: Option<&PanicResources<C, PP>>,
 ) {
+    // Give outstanding UART DMA transfers time to finish before the panic
+    // writer can disable DMA or reconfigure the UART.
+    panic_begin(nop);
+
     // Create the synchronous writer we can use to output the panic message.
     let mut writer = PW::create_panic_writer(writer_config, panic_info);
-
-    panic_begin(nop);
 
     // Flush debug buffer if needed
     flush(&mut writer);

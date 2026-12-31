@@ -15,6 +15,7 @@ use kernel::hil::sensors::{
     HumidityClient, HumidityDriver, PressureClient, PressureDriver, TemperatureClient,
     TemperatureDriver,
 };
+use kernel::hil::time::{Alarm, AlarmClient, ConvertTicks};
 use kernel::utilities::cells::{OptionalCell, TakeCell};
 
 #[allow(dead_code)]
@@ -25,8 +26,13 @@ const PRESS_MSB: u8 = 0xF7;
 #[allow(dead_code)]
 const CONFIG: u8 = 0xF5;
 const CTRL_MEAS: u8 = 0xF4;
-#[allow(dead_code)]
+const CTRL_MEAS_OSRS_T_X1: u8 = 0b001 << 5;
+const CTRL_MEAS_OSRS_P_X1: u8 = 0b001 << 2;
+const CTRL_MEAS_MODE_SLEEP: u8 = 0b00;
+const CTRL_MEAS_MODE_FORCED: u8 = 0b01;
 const STATUS: u8 = 0xF3;
+const STATUS_BUSY: u8 = 1 << 3 | 1 << 0;
+const MAX_STATUS_POLLS: u8 = 10;
 const CTRL_HUM: u8 = 0xF2;
 #[allow(dead_code)]
 const CALIB41: u8 = 0xF0;
@@ -40,6 +46,14 @@ const CALIB00: u8 = 0x88;
 // Raw 20-bit value returned when pressure measurement is skipped.
 const SKIPPED_PRESSURE_READING: i32 = 0x80000;
 
+/// Buffer size needed for BME280 operations (at least 26 bytes for calibration data).
+pub const BUFFER_SIZE: usize = 26;
+
+/// Delay in microseconds before polling the status register after triggering
+/// a forced measurement. For oversampling x1 across temperature, pressure,
+/// and humidity, the maximum measurement time is 9.3 ms.
+const MEASURE_DELAY_US: u32 = 11_000;
+
 #[derive(Clone, Copy, PartialEq)]
 enum DeviceState {
     Identify,
@@ -49,10 +63,16 @@ enum DeviceState {
     Normal,
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
     None,
+    /// Starting a forced measurement.
+    Trigger,
+    /// Waiting for the alarm to fire after triggering forced measurement.
+    WaitingForAlarm,
+    /// Polling STATUS until the measurement has completed.
+    Wait,
+    /// Read the measurement results.
     Read,
 }
 
@@ -80,32 +100,36 @@ struct CalibrationData {
     hum6: u16,
 }
 
-pub struct Bme280<'a, I: I2CDevice<'a>> {
+pub struct Bme280<'a, A: Alarm<'a>, I: I2CDevice<'a>> {
     buffer: TakeCell<'static, [u8]>,
     i2c: &'a I,
+    alarm: &'a A,
     calibration: Cell<CalibrationData>,
     temperature_client: OptionalCell<&'a dyn TemperatureClient>,
     humidity_client: OptionalCell<&'a dyn HumidityClient>,
     pressure_client: OptionalCell<&'a dyn PressureClient>,
     state: Cell<DeviceState>,
     op: Cell<Operation>,
+    status_polls: Cell<u8>,
     t_fine: Cell<i32>,
     pending_temp: Cell<bool>,
     pending_hum: Cell<bool>,
     pending_press: Cell<bool>,
 }
 
-impl<'a, I: I2CDevice<'a>> Bme280<'a, I> {
-    pub fn new(i2c: &'a I, buffer: &'static mut [u8]) -> Self {
+impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> Bme280<'a, A, I> {
+    pub fn new(i2c: &'a I, buffer: &'static mut [u8], alarm: &'a A) -> Self {
         Bme280 {
             buffer: TakeCell::new(buffer),
             i2c,
+            alarm,
             calibration: Cell::new(CalibrationData::default()),
             temperature_client: OptionalCell::empty(),
             humidity_client: OptionalCell::empty(),
             pressure_client: OptionalCell::empty(),
             state: Cell::new(DeviceState::Identify),
             op: Cell::new(Operation::None),
+            status_polls: Cell::new(0),
             t_fine: Cell::new(0),
             pending_temp: Cell::new(false),
             pending_hum: Cell::new(false),
@@ -126,21 +150,56 @@ impl<'a, I: I2CDevice<'a>> Bme280<'a, I> {
     fn start_read(&self) -> Result<(), ErrorCode> {
         let buffer = self.buffer.take().ok_or(ErrorCode::BUSY)?;
 
-        buffer[0] = PRESS_MSB;
-        self.op.set(Operation::Read);
+        buffer[0] = CTRL_MEAS;
+        buffer[1] = CTRL_MEAS_OSRS_T_X1 | CTRL_MEAS_OSRS_P_X1 | CTRL_MEAS_MODE_FORCED;
+        self.op.set(Operation::Trigger);
 
-        match self.i2c.write_read(buffer, 1, 8) {
-            Ok(()) => Ok(()),
-            Err((error, buffer)) => {
-                self.buffer.replace(buffer);
-                self.op.set(Operation::None);
-                Err(error.into())
+        self.i2c.write(buffer, 2).map_err(|(error, buffer)| {
+            self.buffer.replace(buffer);
+            self.op.set(Operation::None);
+            error.into()
+        })
+    }
+
+    fn read_failed(&self, error: ErrorCode) {
+        if self.pending_temp.get() {
+            self.pending_temp.set(false);
+            self.temperature_client
+                .map(|client| client.callback(Err(error)));
+        }
+
+        if self.pending_press.get() {
+            self.pending_press.set(false);
+            self.pressure_client
+                .map(|client| client.callback(Err(error)));
+        }
+
+        if self.pending_hum.get() {
+            self.pending_hum.set(false);
+            // We have no way to report an error, so just return a bogus value
+            self.humidity_client.map(|client| client.callback(0));
+        }
+    }
+}
+
+impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> AlarmClient for Bme280<'a, A, I> {
+    fn alarm(&self) {
+        if self.op.get() == Operation::WaitingForAlarm {
+            if let Some(buffer) = self.buffer.take() {
+                self.status_polls.set(0);
+                buffer[0] = STATUS;
+                self.op.set(Operation::Wait);
+                if let Err((error, buffer)) = self.i2c.write_read(buffer, 1, 1) {
+                    self.buffer.replace(buffer);
+                    self.op.set(Operation::None);
+                    self.read_failed(error.into());
+                }
             }
         }
     }
 }
 
-impl<'a, I: I2CDevice<'a>> TemperatureDriver<'a> for Bme280<'a, I> {
+impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> TemperatureDriver<'a> for Bme280<'a, A, I> {
     fn set_client(&self, client: &'a dyn TemperatureClient) {
         self.temperature_client.set(client);
     }
@@ -167,7 +226,7 @@ impl<'a, I: I2CDevice<'a>> TemperatureDriver<'a> for Bme280<'a, I> {
     }
 }
 
-impl<'a, I: I2CDevice<'a>> HumidityDriver<'a> for Bme280<'a, I> {
+impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> HumidityDriver<'a> for Bme280<'a, A, I> {
     fn set_client(&self, client: &'a dyn HumidityClient) {
         self.humidity_client.set(client);
     }
@@ -195,7 +254,7 @@ impl<'a, I: I2CDevice<'a>> HumidityDriver<'a> for Bme280<'a, I> {
     }
 }
 
-impl<'a, I: I2CDevice<'a>> PressureDriver<'a> for Bme280<'a, I> {
+impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> PressureDriver<'a> for Bme280<'a, A, I> {
     fn set_client(&self, client: &'a dyn PressureClient) {
         self.pressure_client.set(client);
     }
@@ -223,35 +282,15 @@ impl<'a, I: I2CDevice<'a>> PressureDriver<'a> for Bme280<'a, I> {
     }
 }
 
-impl<'a, I: I2CDevice<'a>> I2CClient for Bme280<'a, I> {
+impl<'a, A: Alarm<'a>, I: I2CDevice<'a>> I2CClient for Bme280<'a, A, I> {
     fn command_complete(&self, buffer: &'static mut [u8], status: Result<(), i2c::Error>) {
         if let Err(i2c_err) = status {
             let last_op = self.op.get();
 
             self.buffer.replace(buffer);
             self.op.set(Operation::None);
-            if last_op == Operation::Read {
-                let pending_temp = self.pending_temp.get();
-                let pending_press = self.pending_press.get();
-                let pending_hum = self.pending_hum.get();
-
-                if pending_temp {
-                    self.pending_temp.set(false);
-                    self.temperature_client
-                        .map(|client| client.callback(Err(i2c_err.into())));
-                }
-
-                if pending_press {
-                    self.pending_press.set(false);
-                    self.pressure_client
-                        .map(|client| client.callback(Err(i2c_err.into())));
-                }
-
-                if pending_hum {
-                    self.pending_hum.set(false);
-                    // We have no way to report an error, so just return a bogus value
-                    self.humidity_client.map(|client| client.callback(0));
-                }
+            if last_op != Operation::None {
+                self.read_failed(i2c_err.into());
             }
             return;
         }
@@ -317,9 +356,10 @@ impl<'a, I: I2CDevice<'a>> I2CClient for Bme280<'a, I> {
                 self.state.set(DeviceState::Start);
             }
             DeviceState::Start => {
-                // Set the mode to normal and set oversampling to 1
+                // Set oversampling to 1 and leave the sensor asleep. Each
+                // reading triggers a forced measurement
                 buffer[0] = CTRL_MEAS;
-                buffer[1] = 0x11 | 1 << 5 | 1 << 2;
+                buffer[1] = CTRL_MEAS_OSRS_T_X1 | CTRL_MEAS_OSRS_P_X1 | CTRL_MEAS_MODE_SLEEP;
                 self.i2c.write(buffer, 2).unwrap();
 
                 self.state.set(DeviceState::Normal);
@@ -327,6 +367,40 @@ impl<'a, I: I2CDevice<'a>> I2CClient for Bme280<'a, I> {
             DeviceState::Normal => match self.op.get() {
                 Operation::None => {
                     self.buffer.replace(buffer);
+                }
+                Operation::Trigger => {
+                    self.buffer.replace(buffer);
+                    self.op.set(Operation::WaitingForAlarm);
+                    let delay = self.alarm.ticks_from_us(MEASURE_DELAY_US);
+                    self.alarm.set_alarm(self.alarm.now(), delay);
+                }
+                Operation::WaitingForAlarm => {
+                    self.buffer.replace(buffer);
+                }
+                Operation::Wait => {
+                    if buffer[0] & STATUS_BUSY != 0 {
+                        if self.status_polls.get() < MAX_STATUS_POLLS {
+                            self.status_polls.set(self.status_polls.get() + 1);
+                            buffer[0] = STATUS;
+                            if let Err((error, buffer)) = self.i2c.write_read(buffer, 1, 1) {
+                                self.buffer.replace(buffer);
+                                self.op.set(Operation::None);
+                                self.read_failed(error.into());
+                            }
+                        } else {
+                            self.buffer.replace(buffer);
+                            self.op.set(Operation::None);
+                            self.read_failed(ErrorCode::FAIL);
+                        }
+                    } else {
+                        buffer[0] = PRESS_MSB;
+                        self.op.set(Operation::Read);
+                        if let Err((error, buffer)) = self.i2c.write_read(buffer, 1, 8) {
+                            self.buffer.replace(buffer);
+                            self.op.set(Operation::None);
+                            self.read_failed(error.into());
+                        }
+                    }
                 }
                 Operation::Read => {
                     let calib = self.calibration.get();
@@ -348,22 +422,7 @@ impl<'a, I: I2CDevice<'a>> I2CClient for Bme280<'a, I> {
                     if adc_temperature == 0 || (pending_hum && adc_hum == 0) {
                         self.buffer.replace(buffer);
                         if let Err(error) = self.start_read() {
-                            if pending_temp {
-                                self.pending_temp.set(false);
-                                self.temperature_client
-                                    .map(|client| client.callback(Err(error)));
-                            }
-
-                            if pending_press {
-                                self.pending_press.set(false);
-                                self.pressure_client
-                                    .map(|client| client.callback(Err(error)));
-                            }
-
-                            if pending_hum {
-                                self.pending_hum.set(false);
-                                self.humidity_client.map(|client| client.callback(0));
-                            }
+                            self.read_failed(error);
                         }
                         return;
                     }

@@ -21,12 +21,12 @@ use super::descriptors::ReportDescriptor;
 use super::descriptors::TransferDirection;
 use super::usbc_client_ctrl::ClientCtrl;
 
+use core::sync::atomic::Ordering::Relaxed;
 use kernel::ErrorCode;
 use kernel::hil;
 use kernel::hil::usb::TransferType;
 use kernel::utilities::cells::OptionalCell;
 use kernel::utilities::cells::TakeCell;
-use tock_registers_v0::interfaces::{Readable, Writeable};
 
 /// Use 1 Interrupt transfer IN/OUT endpoint
 const ENDPOINT_NUM: usize = 1;
@@ -287,7 +287,7 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb::Client<'a> for CtapHid<'a, U>
 
                         // Copy from the TX buffer to the outgoing USB packet.
                         for i in 0..64 {
-                            packet[i].set(buf[i]);
+                            packet[i].store(buf[i], Relaxed);
                         }
 
                         // Put the TX buffer back so we can keep sending from it.
@@ -327,7 +327,7 @@ impl<'a, U: hil::usb::UsbController<'a>> hil::usb::Client<'a> for CtapHid<'a, U>
                         // Do the copy into the RX buffer.
                         let packet = &self.buffers[OUT_BUFFER].buf;
                         for i in 0..copy_length {
-                            buf[i] = packet[i].get();
+                            buf[i] = packet[i].load(Relaxed);
                         }
 
                         // Notify the client

@@ -81,6 +81,7 @@ type Ieee802154Driver = components::ieee802154::Ieee802154ComponentType<
 >;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<64>>;
 
 //------------------------------------------------------------------------------
 // SYSCALL DRIVER TYPE DEFINITIONS
@@ -126,7 +127,7 @@ pub struct Platform {
     alarm: &'static AlarmDriver,
     screen: &'static ScreenDriver,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for Platform {
@@ -159,7 +160,7 @@ impl KernelResources<nrf52840::chip::NRF52<'static, Nrf52840DefaultPeripherals<'
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -357,6 +358,11 @@ pub unsafe fn start() -> (
                 kernel::capabilities::CpuStateControlCapability
             ))
         }),
+        Some(|| {
+            cortexm4::support::hardfault(&kernel::create_capability!(
+                kernel::capabilities::CpuStateControlCapability
+            ))
+        }),
         process_console_cap,
     )
     .finalize(components::process_console_component_static!(
@@ -544,7 +550,7 @@ pub unsafe fn start() -> (
             &memory_allocation_capability,
         ),
         scheduler,
-        systick: cortexm4::systick::SysTick::new_with_calibration(64000000),
+        systick: cortexm4::systick::SysTick::new_fixed_mhz(),
     };
 
     // I split this out to be able to start applications with a delay

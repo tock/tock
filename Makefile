@@ -3,7 +3,7 @@
 # Copyright Tock Contributors 2022.
 
 # For more information on Tock's make system and the CI setup, see the docs at
-# https://github.com/tock/tock/tree/master/doc/CodeReview.md#3-continuous-integration
+# https://github.com/tock/tock/tree/master/doc/CI.md
 
 ################################################################################
 ##
@@ -151,11 +151,13 @@ allboards boards:
 allcheck check:
 	@cargo check $(TOCK_CARGO_FLAGS)
 
+# TODO(https://github.com/tock/tock/issues/5122): Remove `--no-deps` once we
+# have migrated to tock-registers 2.0-dev.
 .PHONY: alldoc doc
 alldoc doc:
 	@for f in $(ALL_BOARDS);\
 		do echo "$$(tput bold)Documenting $$f";\
-		$(MAKE) -C "boards/$$f" doc || exit 1;\
+		TOCK_CARGO_FLAGS="--no-deps" $(MAKE) -C "boards/$$f" doc || exit 1;\
 		done
 
 .PHONY: allstack stack stack-analysis
@@ -172,10 +174,12 @@ licensecheck:
 ## Commands
 .PHONY: clean
 clean:
-	@echo "$$(tput bold)Clean top-level Cargo workspace" && cargo clean
-	@echo "$$(tput bold)Clean tools Cargo workspace" && cargo clean --manifest-path tools/Cargo.toml
-	@echo "$$(tput bold)Clean rustdoc" && rm -rf doc/rustdoc
-	@echo "$$(tput bold)Clean ci-artifacts" && rm -rf tools/ci/ci-artifacts
+	@for f in `./tools/build/list_lock.sh`;\
+		do echo "$$(tput bold)Running \"cargo clean\" in $$f";\
+		(cd "$$f" && cargo clean) || exit 1;\
+		done
+	@echo "$$(tput bold)Removing rustdoc build artifacts" && rm -rf doc/rustdoc
+	@echo "$$(tput bold)Removing CI artifacts" && rm -rf tools/ci/ci-artifacts
 
 .PHONY: fmt format
 fmt format:
@@ -305,6 +309,7 @@ ci-runner-github-clippy:\
 
 .PHONY: ci-runner-github-build
 ci-runner-github-build:\
+	ci-job-lockfiles\
 	ci-job-syntax\
 	ci-job-compilation\
 	ci-job-msrv\
@@ -420,6 +425,11 @@ ci-job-clippy:
 # variable, since the latter would entirely replace (not merge with) any
 # `rustflags` a crate already sets via its own `.cargo/config.toml`.
 DENY_WARNINGS_CARGO_CONFIG := $(CURDIR)/boards/cargo/deny_warnings.toml
+
+.PHONY: ci-job-lockfiles
+ci-job-lockfiles:
+	$(call banner,CI-Job: Lockfiles)
+	@./tools/ci/check_lockfiles.sh
 
 .PHONY: ci-job-syntax
 ci-job-syntax:
@@ -552,8 +562,11 @@ ci-setup-tools:
 
 define ci_job_tools
 	$(call banner,CI-Job: Tools)
-	@cargo test --config $(DENY_WARNINGS_CARGO_CONFIG) \
-		--all-targets --manifest-path=tools/Cargo.toml --workspace || exit 1
+	@for f in `./tools/build/list_lock.sh | grep '^tools/'`;\
+		do echo "$$(tput bold)Testing $$f$$(tput sgr0)";\
+		(cd "$$f" && cargo test --config $(DENY_WARNINGS_CARGO_CONFIG) \
+			--locked --all-targets) || exit 1;\
+		done
 endef
 
 .PHONY: ci-job-tools

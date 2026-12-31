@@ -52,7 +52,7 @@ impl KernelResources<Rp2040<'static, Rp2040DefaultPeripherals<'static>>> for Ras
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = raspberry_pi_pico::SchedulerInUse;
-    type SchedulerTimer = cortexm0p::systick::SysTick;
+    type SchedulerTimer = raspberry_pi_pico::SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -99,9 +99,6 @@ pub unsafe fn start() -> (
     // let output = raspberry_pi_pico::Output::Uart;
 
     let (board_kernel, base, peripherals, _, chip) = raspberry_pi_pico::setup(output);
-
-    // Set the UART used for panic
-    (*core::ptr::addr_of_mut!(io::WRITER)).set_uart(&peripherals.uart0);
 
     // LED
     let led = LedsComponent::new().finalize(components::led_component_static!(

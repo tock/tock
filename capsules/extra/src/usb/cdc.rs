@@ -19,6 +19,7 @@ use super::descriptors::InterfaceDescriptor;
 use super::descriptors::TransferDirection;
 use super::usbc_client_ctrl::ClientCtrl;
 
+use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use kernel::ErrorCode;
 use kernel::deferred_call::{DeferredCall, DeferredCallClient};
 use kernel::hil;
@@ -27,8 +28,6 @@ use kernel::hil::uart;
 use kernel::hil::usb::TransferType;
 use kernel::utilities::cells::OptionalCell;
 use kernel::utilities::cells::TakeCell;
-use tock_registers_v0::interfaces::{Readable, Writeable};
-use tock_registers_v0::registers::InMemoryRegister;
 
 /// Identifying number for the endpoint when transferring data from us to the
 /// host.
@@ -325,7 +324,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> CdcAcm<'a, U, A> {
     }
 
     #[inline]
-    fn buffer(&'a self, i: usize) -> &'a [InMemoryRegister<u8>; 64] {
+    fn buffer(&'a self, i: usize) -> &'a [AtomicU8; 64] {
         &self.buffers[i - 1].buf
     }
 
@@ -566,7 +565,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
 
                             // Copy from the TX buffer to the outgoing USB packet.
                             for i in 0..to_send {
-                                packet[i].set(tx_buf[offset + i]);
+                                packet[i].store(tx_buf[offset + i], Relaxed);
                             }
 
                             // Update our state on how much more there is to send.
@@ -620,7 +619,7 @@ impl<'a, U: hil::usb::UsbController<'a>, A: 'a + Alarm<'a>> hil::usb::Client<'a>
                     // Do the copy into the RX buffer.
                     let packet = self.buffer(endpoint);
                     for i in 0..copy_length {
-                        rx_buf[rx_offset + i] = packet[i].get();
+                        rx_buf[rx_offset + i] = packet[i].load(Relaxed);
                     }
 
                     // Keep track of how many bytes we have received so far.

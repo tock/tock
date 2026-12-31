@@ -10,8 +10,6 @@
 #![no_main]
 #![deny(missing_docs)]
 
-use core::ptr::addr_of_mut;
-
 use capsules_core::virtualizers::virtual_alarm::VirtualMuxAlarm;
 use components::gpio::GpioComponent;
 use components::led::LedsComponent;
@@ -70,12 +68,17 @@ type ProcessPrinterInUse = capsules_system::process_printer::ProcessPrinterText;
 static PANIC_RESOURCES: SingleThreadValue<PanicResources<ChipHw, ProcessPrinterInUse>> =
     SingleThreadValue::new();
 
+/// The chip's real, already-configured `Clocks`, made available to io.rs so
+/// the panic writer can compute the correct baud rate.
+static PANIC_CLOCKS: SingleThreadValue<&'static rp2040::clocks::Clocks> = SingleThreadValue::new();
+
 type TemperatureRp2040Sensor = components::temperature_rp2040::TemperatureRp2040ComponentType<
     capsules_core::virtualizers::virtual_adc::AdcDevice<'static, rp2040::adc::Adc<'static>>,
 >;
 type TemperatureDriver = components::temperature::TemperatureComponentType<TemperatureRp2040Sensor>;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm0p::systick::SysTick<cortexm0p::systick::FixedMhz<125>>;
 
 /// Supported drivers by the platform
 pub struct NanoRP2040Connect {
@@ -99,7 +102,7 @@ pub struct NanoRP2040Connect {
     >,
 
     scheduler: &'static SchedulerInUse,
-    systick: cortexm0p::systick::SysTick,
+    systick: SchedulerTimerInUse,
 }
 
 impl SyscallDriverLookup for NanoRP2040Connect {
@@ -127,7 +130,7 @@ impl KernelResources<Rp2040<'static, Rp2040DefaultPeripherals<'static>>> for Nan
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm0p::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -261,6 +264,10 @@ pub unsafe fn start() -> (
         );
 
     let clocks = static_init!(rp2040::clocks::Clocks, rp2040::clocks::Clocks::new());
+    let _ = PANIC_CLOCKS
+        .bind_to_thread_unsafe::<<ChipHw as kernel::platform::chip::Chip>::ThreadIdProvider>(
+            clocks,
+        );
     let resets = static_init!(rp2040::resets::Resets, rp2040::resets::Resets::new());
     let peripherals = static_init!(
         Rp2040DefaultPeripherals,
@@ -295,9 +302,6 @@ pub unsafe fn start() -> (
 
     // Unreset all peripherals
     resets.unreset_all_except(&[], true);
-
-    // Set the UART used for panic
-    (*addr_of_mut!(io::WRITER)).set_uart(&peripherals.uart0);
 
     //set RX and TX pins in UART mode
     let gpio_tx = peripherals.pins.get_pin(RPGpio::GPIO0);
@@ -579,6 +583,11 @@ pub unsafe fn start() -> (
                 kernel::capabilities::CpuStateControlCapability
             ))
         }),
+        Some(|| {
+            cortexm0p::support::hardfault(&kernel::create_capability!(
+                kernel::capabilities::CpuStateControlCapability
+            ))
+        }),
         process_console_cap,
     )
     .finalize(components::process_console_component_static!(
@@ -607,7 +616,7 @@ pub unsafe fn start() -> (
         ninedof,
 
         scheduler,
-        systick: cortexm0p::systick::SysTick::new_with_calibration(125_000_000),
+        systick: cortexm0p::systick::SysTick::new_fixed_mhz(),
     };
 
     let platform_type = match peripherals.sysinfo.get_platform() {

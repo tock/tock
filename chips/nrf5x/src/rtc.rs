@@ -168,22 +168,48 @@ impl<'a> Alarm<'a> for Rtc<'a> {
     }
 
     fn set_alarm(&self, reference: Self::Ticks, dt: Self::Ticks) {
+        // nRF52 product specification, RTC compare: "If the COUNTER
+        // is N, writing N or N+1 to a CC register may not trigger a
+        // COMPARE event", but "writing N+2 to a CC register is
+        // guaranteed to trigger a COMPARE event at N+2".
         const SYNC_TICS: u32 = 2;
         let regs = &*self.registers;
 
-        let mut expire = reference.wrapping_add(dt);
+        let target = reference.wrapping_add(dt);
 
-        let now = self.now();
-        let earliest_possible = now.wrapping_add(Self::Ticks::from(SYNC_TICS));
+        // COUNTER keeps ticking (every ~30.5us) while we program CC. If it
+        // increments between `self.now()` below and the CC write, CC may end
+        // up only 1 (or 0) ahead of the new COUNTER, the COMPARE event may be
+        // lost, and the alarm then only fires once COUNTER wraps around
+        // 2^24 ticks (~512s) later. Re-read COUNTER after the write: as
+        // COUNTER is monotonic, if it is no longer at least SYNC_TICS before
+        // CC, rinse and repeat.
+        loop {
+            let now = self.now();
+            let earliest_possible = now.wrapping_add(Self::Ticks::from(SYNC_TICS));
 
-        if !now.within_range(reference, expire) || expire.wrapping_sub(now).into_u32() <= SYNC_TICS
-        {
-            expire = earliest_possible;
+            let expire = if !now.within_range(reference, target)
+                || target.wrapping_sub(now).into_u32() <= SYNC_TICS
+            {
+                earliest_possible
+            } else {
+                target
+            };
+
+            regs.cc[0].write(Counter::VALUE.val(expire.into_u32()));
+            regs.events_compare[0].write(Event::READY::CLEAR);
+            regs.intenset.write(Inte::COMPARE0::SET);
+
+            let after = self.now();
+            if after.within_range(now, expire) && expire.wrapping_sub(after).into_u32() >= SYNC_TICS
+            {
+                return;
+            }
+
+            if regs.events_compare[0].is_set(Event::READY) {
+                return;
+            }
         }
-
-        regs.cc[0].write(Counter::VALUE.val(expire.into_u32()));
-        regs.events_compare[0].write(Event::READY::CLEAR);
-        regs.intenset.write(Inte::COMPARE0::SET);
     }
 
     fn get_alarm(&self) -> Self::Ticks {
@@ -198,7 +224,7 @@ impl<'a> Alarm<'a> for Rtc<'a> {
     }
 
     fn is_armed(&self) -> bool {
-        self.registers.evten.is_set(Inte::COMPARE0)
+        self.registers.intenset.is_set(Inte::COMPARE0)
     }
 
     fn minimum_dt(&self) -> Self::Ticks {

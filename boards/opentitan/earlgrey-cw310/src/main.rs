@@ -312,6 +312,10 @@ unsafe fn setup() -> (
         static mut _sappmem: u8;
         /// End of the RAM region for app memory.
         static _eappmem: u8;
+        /// Beginning of the flash region containing K/V data.
+        static _skv_data: u8;
+        /// The address of this symbol is the length of the K/V data region.
+        static _lkv_data: u8;
         /// The start of the kernel text (Included only for kernel PMP)
         static _stext: u8;
         /// The end of the kernel text (Included only for kernel PMP)
@@ -664,10 +668,13 @@ unsafe fn setup() -> (
     // TicKV
     let tickv = components::tickv::TicKVComponent::new(
         sip_hash,
-        mux_flash,                                     // Flash controller
-        lowrisc::flash_ctrl::FLASH_PAGES_PER_BANK - 1, // Region offset (End of Bank0/Use Bank1)
-        // Region Size
-        lowrisc::flash_ctrl::FLASH_PAGES_PER_BANK * lowrisc::flash_ctrl::PAGE_SIZE,
+        mux_flash, // Flash controller
+        // Region offset, in pages from the start of flash
+        (core::ptr::addr_of!(_skv_data) as usize - lowrisc::flash_ctrl::FLASH_ADDR_OFFSET)
+            / lowrisc::flash_ctrl::PAGE_SIZE,
+        // Region size. Leave out the last page of flash, which the flash
+        // controller tests overwrite.
+        core::ptr::addr_of!(_lkv_data) as usize - lowrisc::flash_ctrl::PAGE_SIZE,
         flash_ctrl_read_buf, // Buffer used internally in TicKV
         page_buffer,         // Buffer used with the flash controller,
     )

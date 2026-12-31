@@ -101,12 +101,7 @@ static PLATFORM: SingleThreadValue<&'static LoRaThingsPlus> = SingleThreadValue:
 static ALARM: SingleThreadValue<&'static MuxAlarm<'static, apollo3::stimer::STimer<'static>>> =
     SingleThreadValue::new();
 // Test access to sensors
-static BME280: SingleThreadValue<
-    &'static capsules_extra::bme280::Bme280<
-        'static,
-        capsules_core::virtualizers::virtual_i2c::I2CDevice<'static, apollo3::iom::Iom<'static>>,
-    >,
-> = SingleThreadValue::new();
+static BME280: SingleThreadValue<&'static BME280Sensor> = SingleThreadValue::new();
 static CCS811: SingleThreadValue<&'static capsules_extra::ccs811::Ccs811<'static>> =
     SingleThreadValue::new();
 #[cfg(feature = "atecc508a")]
@@ -129,6 +124,10 @@ type DFRobotRainFallType = components::dfrobot_rainfall_sensor::DFRobotRainFallS
     capsules_core::virtualizers::virtual_i2c::I2CDevice<'static, apollo3::iom::Iom<'static>>,
 >;
 type BME280Sensor = components::bme280::Bme280ComponentType<
+    capsules_core::virtualizers::virtual_alarm::VirtualMuxAlarm<
+        'static,
+        apollo3::stimer::STimer<'static>,
+    >,
     capsules_core::virtualizers::virtual_i2c::I2CDevice<'static, apollo3::iom::Iom<'static>>,
 >;
 
@@ -148,6 +147,7 @@ type SignatureVerifyInMemoryKeys =
     >;
 
 type SchedulerInUse = components::sched::round_robin::RoundRobinComponentType;
+type SchedulerTimerInUse = cortexm4::systick::SysTick<cortexm4::systick::FixedMhz<48>>;
 
 /// A structure representing this platform that holds references to all
 /// capsules for this platform.
@@ -195,7 +195,7 @@ struct LoRaThingsPlus {
         >,
     >,
     scheduler: &'static SchedulerInUse,
-    systick: cortexm4::systick::SysTick,
+    systick: SchedulerTimerInUse,
     kv_driver: &'static capsules_extra::kv_driver::KVStoreDriver<
         'static,
         capsules_extra::virtualizers::virtual_kv::VirtualKVPermissions<
@@ -292,15 +292,13 @@ unsafe fn setup_chirp_i2c_moisture(
             components::chirp_i2c_moisture_component_static!(apollo3::iom::Iom<'static>),
         );
 
-    let moisture = components::moisture::MoistureComponent::new(
+    components::moisture::MoistureComponent::new(
         board_kernel,
         capsules_extra::moisture::DRIVER_NUM,
         chirp_moisture,
         create_capability!(capabilities::MemoryAllocationCapability),
     )
-    .finalize(components::moisture_component_static!(ChirpI2cMoistureType));
-
-    moisture
+    .finalize(components::moisture_component_static!(ChirpI2cMoistureType))
 }
 
 #[cfg(feature = "dfrobot_i2c_rainfall")]
@@ -319,15 +317,13 @@ unsafe fn setup_dfrobot_i2c_rainfall(
             apollo3::iom::Iom<'static>
         ));
 
-    let rainfall = components::rainfall::RainFallComponent::new(
+    components::rainfall::RainFallComponent::new(
         board_kernel,
         capsules_extra::rainfall::DRIVER_NUM,
         dfrobot_rainfall,
         create_capability!(capabilities::MemoryAllocationCapability),
     )
-    .finalize(components::rainfall_component_static!(DFRobotRainFallType));
-
-    rainfall
+    .finalize(components::rainfall_component_static!(DFRobotRainFallType))
 }
 
 /// Mapping of integer syscalls to objects that implement syscalls.
@@ -380,7 +376,7 @@ impl KernelResources<apollo3::chip::Apollo3<Apollo3DefaultPeripherals>> for LoRa
     type SyscallFilter = ();
     type ProcessFault = ();
     type Scheduler = SchedulerInUse;
-    type SchedulerTimer = cortexm4::systick::SysTick;
+    type SchedulerTimer = SchedulerTimerInUse;
     type WatchDog = ();
     type ContextSwitchCallback = ();
 
@@ -582,8 +578,11 @@ unsafe fn setup() -> (
         components::i2c_mux_component_static!(apollo3::iom::Iom<'static>),
     );
 
-    let bme280 = Bme280Component::new(mux_i2c, 0x77).finalize(
-        components::bme280_component_static!(apollo3::iom::Iom<'static>),
+    let bme280 = Bme280Component::new(mux_i2c, 0x77, mux_alarm).finalize(
+        components::bme280_component_static!(
+            apollo3::stimer::STimer<'static>,
+            apollo3::iom::Iom<'static>,
+        ),
     );
     let temperature = components::temperature::TemperatureComponent::new(
         board_kernel,
@@ -853,7 +852,7 @@ unsafe fn setup() -> (
     let scheduler = components::sched::round_robin::RoundRobinComponent::new(processes)
         .finalize(components::round_robin_component_static!(NUM_PROCS));
 
-    let systick = cortexm4::systick::SysTick::new_with_calibration(48_000_000);
+    let systick = cortexm4::systick::SysTick::new_fixed_mhz();
 
     let artemis_nano = static_init!(
         LoRaThingsPlus,

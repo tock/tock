@@ -10,6 +10,7 @@ to.
 
 - [Code Style](#code-style)
 - [Commenting](#commenting)
+  * [Safety Comments](#safety-comments)
   * [Example: mycapsule.rs](#example-mycapsulers)
 - [Using Descriptive Names](#using-descriptive-names)
 
@@ -52,6 +53,30 @@ three in line with their usage in Rust code more generally.
   comment should just be `//!` with no other text.
 
 Both `///` and `//!` comments support Markdown.
+
+### Safety Comments
+
+All `unsafe` code must be accompanied by a Safety comment. The format depends
+on the kind of `unsafe` code:
+
+- Declarations of `unsafe` functions, associated functions, and methods
+  document the requirements their callers must uphold in a `# Safety` section
+  of their `///` doc comment (implementations of `unsafe` trait methods do not
+  repeat it):
+
+      /// High-level summary of function behavior.
+      ///
+      /// # Safety
+      ///
+      /// Caller requirements for the use of this function to be safe.
+
+- Each `unsafe` block is preceded by a `//` comment starting with `SAFETY:`
+  that explains how all of the required safety requirements are met:
+
+      // SAFETY: Explanation of how all required safety requirements are met.
+
+See [Unsafe Code in Tock](UnsafeCode.md) for the complete requirements and
+examples.
 
 ### Example: mycapsule.rs
 

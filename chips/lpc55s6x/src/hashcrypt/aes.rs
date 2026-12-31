@@ -40,6 +40,7 @@ use core::cell::Cell;
 use cortexm33::dma_fence::CortexMDmaFence;
 use kernel::ErrorCode;
 use kernel::hil::symmetric_encryption::{self, AES_BLOCK_SIZE, AESCBC, AESCtr, AESECB, AESKeySize};
+use kernel::platform::dma_fence::DmaFence;
 use kernel::utilities::cells::{MapCell, OptionalCell};
 use tock_registers_v0::fields::Field;
 use tock_registers_v0::interfaces::{Readable, Writeable};
@@ -440,7 +441,14 @@ impl Aes<'_> {
             // In AES mode, COUNT is in 128-bit blocks. The engine reads each
             // block before signalling its result, so decrypting or encrypting
             // in place never overwrites input that is still needed.
-            regs.start_master(self.fence, input, blocks);
+            //
+            // Make the contents of the buffer visible to the engine before the
+            // MMIO write that starts it. The engine only reads the buffer.
+            self.fence.release(core::ptr::slice_from_raw_parts_mut(
+                input.as_ptr().cast_mut(),
+                input.len(),
+            ));
+            regs.start_master(input.as_ptr().addr(), blocks);
         }
 
         // Each round feeds a block, then stores the result of the previous

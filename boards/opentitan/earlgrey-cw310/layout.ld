@@ -18,6 +18,10 @@ MEMORY
   ram   (!rx) : ORIGIN = 0x10000650, LENGTH = 0x20000 - 0x650
 }
 
+/* Flash storage, used for the TicKV K/V store. */
+_skv_data = ORIGIN(fs);
+_lkv_data = LENGTH(fs);
+
 SECTIONS {
     /* Export the start & end of SRAM and flash as symbols for setting
      * up the ePMP. Flash includes rom, prog and flash storage, such

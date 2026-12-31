@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           pipx install tockloader
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          pipx environment --value PIPX_BIN_DIR >> $GITHUB_PATH
 
       - name: Checkout libtock-c
         uses: actions/checkout@v7
@@ -114,3 +114,7 @@ jobs:
       - name: Run earlgrey_cw310 QEMU CI tests
         shell: bash
         run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board earlgrey_cw310 --libtock-c ../../../libtock-c"
+
+      - name: Run an386 AppLoader QEMU CI tests
+        shell: bash
+        run: make ci-job-qemu-virt QEMU_VIRT_ARGS="--board an386_appload --libtock-c ../../../libtock-c"

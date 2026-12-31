@@ -58,9 +58,9 @@ use cortexm33::dma_fence::CortexMDmaFence;
 use kernel::ErrorCode;
 use kernel::deferred_call::{DeferredCall, DeferredCallClient};
 use kernel::hil::digest;
-use kernel::platform::dma_fence::DmaFence;
 use kernel::utilities::StaticRef;
 use kernel::utilities::cells::{MapCell, OptionalCell, TakeCell};
+use kernel::utilities::dma_slice::DmaSubSliceMutImmut;
 use kernel::utilities::leasable_buffer::{SubSlice, SubSliceMut, SubSliceMutImmut};
 use tock_registers_v0::interfaces::{Readable, Writeable};
 use tock_registers_v0::registers::{ReadOnly, ReadWrite, WriteOnly};
@@ -228,6 +228,15 @@ enum Width {
     W32,
 }
 
+/// Which callback an operation finishes with.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// `add_data_done` or `add_mut_data_done`.
+    Data,
+    /// `hash_done` or `verification_done`.
+    Hash,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Op {
     Idle,
@@ -236,6 +245,34 @@ enum Op {
     HashPad,
     /// All blocks are written; waiting for the final digest.
     HashDigest,
+    /// The operation has ended (it completed within the downcall or was
+    /// cancelled by `clear_data`) and the engine no longer works on it. The
+    /// deferred call issues its callback with `result`; interrupts are
+    /// ignored until then.
+    Done {
+        kind: Kind,
+        result: Result<(), ErrorCode>,
+    },
+}
+
+impl Op {
+    /// Which callback the operation finishes with, or `None` if there is no
+    /// operation.
+    fn kind(self) -> Option<Kind> {
+        match self {
+            Op::Idle => None,
+            Op::AddData => Some(Kind::Data),
+            Op::HashPad | Op::HashDigest => Some(Kind::Hash),
+            Op::Done { kind, .. } => Some(kind),
+        }
+    }
+}
+
+/// A bus-master run: the data the engine is reading, and how many blocks of it
+/// the run covers.
+struct MasterRun {
+    data: DmaSubSliceMutImmut<'static, u8>,
+    blocks: usize,
 }
 
 /// Memory the engine can read as bus master: SRAMX and SRAM0 (UM11126,
@@ -261,17 +298,13 @@ impl HashcryptRegisters {
         !self.ctrl.matches_all(CTRL::MODE::Disabled)
     }
 
-    /// Let the engine read `data`, which is `blocks` blocks of the current
-    /// mode. The engine must be waiting for data, `can_master` must hold, and
-    /// `data` must stay in place until the engine has read it or is disabled.
-    fn start_master(&self, fence: CortexMDmaFence, data: &[u8], blocks: usize) {
-        // Make the contents of the buffer visible to the engine before the
-        // MMIO write that starts it. The engine only reads the buffer.
-        fence.release(core::ptr::slice_from_raw_parts_mut(
-            data.as_ptr().cast_mut(),
-            data.len(),
-        ));
-        self.memaddr.set(data.as_ptr().addr() as u32);
+    /// Let the engine read `blocks` blocks of the current mode from `addr`. The
+    /// engine must be waiting for data and `can_master` must hold for the
+    /// blocks. The caller must have made their contents visible to the engine
+    /// with a DMA fence, and they must stay in place until the engine has read
+    /// them or is disabled.
+    fn start_master(&self, addr: usize, blocks: usize) {
+        self.memaddr.set(addr as u32);
         self.memctrl
             .write(MEMCTRL::MASTER::SET + MEMCTRL::COUNT.val(blocks as u32));
     }
@@ -318,18 +351,19 @@ pub struct Hashcrypt<'a> {
     width: Cell<Width>,
     /// Whether the outstanding hash operation is a verification.
     verify: Cell<bool>,
-    /// Result of the outstanding hash operation, if it is to be reported by
-    /// the deferred call (which is also used for AES).
-    deferred_result: OptionalCell<Result<(), ErrorCode>>,
 
-    /// Data passed to `add_data` or `add_mut_data`.
+    /// Data passed to `add_data` or `add_mut_data`, while the CPU owns it.
     data: MapCell<SubSliceMutImmut<'static, u8>>,
+    /// The same data while the engine is reading it as bus master. It is only
+    /// moved back into `data` once the engine can no longer access it.
+    master_run: MapCell<MasterRun>,
     /// Bytes not yet written to the engine. Never holds a full block between
     /// operations.
     block: MapCell<[u8; BLOCK_LEN]>,
     block_len: Cell<usize>,
     /// Total message length in bytes.
     total_len: Cell<u64>,
+
     clients20: Clients<'a, SHA1_DIGEST_LEN>,
     clients32: Clients<'a, SHA256_DIGEST_LEN>,
 
@@ -347,8 +381,8 @@ impl<'a> Hashcrypt<'a> {
             op: Cell::new(Op::Idle),
             width: Cell::new(Width::W32),
             verify: Cell::new(false),
-            deferred_result: OptionalCell::empty(),
             data: MapCell::empty(),
+            master_run: MapCell::empty(),
             block: MapCell::new([0; BLOCK_LEN]),
             block_len: Cell::new(0),
             total_len: Cell::new(0),
@@ -449,7 +483,6 @@ impl<'a> Hashcrypt<'a> {
 
     /// Number of blocks of `data` that the engine can read as bus master: the
     /// full blocks at the start of the active range, if it can access them.
-    /// This does not change during a run, as `data` is only advanced after it.
     fn master_run_len(&self) -> Option<usize> {
         self.data.and_then(|data| {
             let blocks = core::cmp::min(data.len() / BLOCK_LEN, MAX_MASTER_BLOCKS);
@@ -462,13 +495,18 @@ impl<'a> Hashcrypt<'a> {
     /// engine must be waiting for data.
     fn start_master(&self, blocks: usize) {
         let regs = self.registers;
+        let Some(data) = self.data.take() else {
+            return;
+        };
+        // Hand the buffer to the engine. Creating the `DmaSubSliceMutImmut`
+        // makes its contents visible to the engine before the MMIO write that
+        // starts the run. The engine only reads the buffer, and it is only
+        // moved back into `self.data` once the engine has stopped.
+        let data = DmaSubSliceMutImmut::new(data, self.fence);
+        let addr = data.ptr_addr();
+        self.master_run.replace(MasterRun { data, blocks });
         regs.intenclr.write(INT::WAITING::SET);
-        // The buffer stays in `self.data` until the run has ended.
-        self.data.map(|data| {
-            if let Some(run) = data[..].get(..blocks * BLOCK_LEN) {
-                self.registers.start_master(self.fence, run, blocks);
-            }
-        });
+        regs.start_master(addr, blocks);
         // DIGEST is level sensitive, so enabling it after the run started
         // cannot miss the end of the run.
         regs.intenset.write(INT::DIGEST::SET + INT::ERROR::SET);
@@ -484,10 +522,21 @@ impl<'a> Hashcrypt<'a> {
         }
         regs.intenclr.write(INT::DIGEST::SET);
         regs.memctrl.write(MEMCTRL::MASTER::CLEAR);
-        let bytes = self.master_run_len().unwrap_or(0) * BLOCK_LEN;
-        self.data.map(|data| data.slice(bytes..));
-        self.total_len.set(self.total_len.get() + bytes as u64);
+        if let Some(blocks) = self.end_master_run() {
+            let bytes = blocks * BLOCK_LEN;
+            self.data.map(|data| data.slice(bytes..));
+            self.total_len.set(self.total_len.get() + bytes as u64);
+        }
         true
+    }
+
+    /// Take the data back from the engine and return the number of blocks the
+    /// run covered, or `None` if no run was in progress. The run must have
+    /// ended or been stopped, so that the engine no longer reads the buffer.
+    fn end_master_run(&self) -> Option<usize> {
+        let run = self.master_run.take()?;
+        self.data.replace(run.data.take());
+        Some(run.blocks)
     }
 
     /// Write the padding blocks. Returns `false` if the engine cannot accept
@@ -528,6 +577,9 @@ impl<'a> Hashcrypt<'a> {
     /// continues from the deferred call.
     fn reset_hash(&self) {
         self.registers.disable();
+        // The engine is stopped, so a cancelled or failed run can return the
+        // data to the client.
+        self.end_master_run();
         self.block.map(|block| block.fill(0));
         self.block_len.set(0);
         self.total_len.set(0);
@@ -561,7 +613,10 @@ impl<'a> Hashcrypt<'a> {
         if self.process_data() {
             // Everything fit in the block buffer or the engine; the callback
             // must not be issued from within this downcall.
-            self.deferred_result.set(Ok(()));
+            self.op.set(Op::Done {
+                kind: Kind::Data,
+                result: Ok(()),
+            });
             self.deferred_call.set();
         }
     }
@@ -595,39 +650,47 @@ impl<'a> Hashcrypt<'a> {
     pub fn handle_interrupt(&self) {
         let regs = self.registers;
         let status = regs.status.extract();
-
-        if self.deferred_result.is_some() {
-            // The operation was cancelled by `clear_data` and the engine
-            // reset; the deferred call reports the result.
-            regs.intenclr
-                .write(INT::WAITING::SET + INT::DIGEST::SET + INT::ERROR::SET);
-            return;
-        }
+        let op = self.op.get();
 
         if status.is_set(STATUS::ERROR) {
-            if self.op.get() != Op::Idle {
-                self.reset_hash();
-                self.complete(Err(ErrorCode::FAIL));
-            } else {
-                self.reset_hash();
+            self.reset_hash();
+            match op {
+                // The deferred call issues the callback. Data it would report
+                // as accepted went into hash state that is now lost.
+                Op::Done {
+                    kind,
+                    result: Ok(()),
+                } => self.op.set(Op::Done {
+                    kind,
+                    result: Err(ErrorCode::FAIL),
+                }),
+                Op::Done { .. } => {}
+                _ => {
+                    if let Some(kind) = op.kind() {
+                        self.complete(kind, Err(ErrorCode::FAIL));
+                    }
+                }
             }
             return;
         }
 
-        match self.op.get() {
-            Op::Idle => {
+        match op {
+            // No operation is waiting on the engine. This may be an interrupt
+            // that was already pending when the operation ended; for `Done`,
+            // the deferred call issues the callback.
+            Op::Idle | Op::Done { .. } => {
                 regs.intenclr
                     .write(INT::WAITING::SET + INT::DIGEST::SET + INT::ERROR::SET);
             }
             Op::AddData => {
-                let ready = if regs.memctrl.is_set(MEMCTRL::MASTER) {
+                let ready = if self.master_run.is_some() {
                     self.finish_master()
                 } else {
                     status.is_set(STATUS::WAITING)
                 };
                 if ready && self.process_data() {
                     regs.intenclr.write(INT::ERROR::SET);
-                    self.complete(Ok(()));
+                    self.complete(Kind::Data, Ok(()));
                 }
             }
             Op::HashPad => {
@@ -638,19 +701,17 @@ impl<'a> Hashcrypt<'a> {
             Op::HashDigest => {
                 if status.is_set(STATUS::DIGEST) {
                     regs.intenclr.write(INT::DIGEST::SET + INT::ERROR::SET);
-                    self.complete(Ok(()));
+                    self.complete(Kind::Hash, Ok(()));
                 }
             }
         }
     }
 
     /// Finish the outstanding operation and issue its callback.
-    fn complete(&self, result: Result<(), ErrorCode>) {
-        let op = self.op.get();
+    fn complete(&self, kind: Kind, result: Result<(), ErrorCode>) {
         self.op.set(Op::Idle);
-        match op {
-            Op::Idle => {}
-            Op::AddData => {
+        match kind {
+            Kind::Data => {
                 if let Some(data) = self.data.take() {
                     match self.width.get() {
                         Width::W20 => notify_data(&self.clients20, result, data),
@@ -658,7 +719,7 @@ impl<'a> Hashcrypt<'a> {
                     }
                 }
             }
-            Op::HashPad | Op::HashDigest => match self.width.get() {
+            Kind::Hash => match self.width.get() {
                 Width::W20 => self.finish_hash(&self.clients20, result),
                 Width::W32 => self.finish_hash(&self.clients32, result),
             },
@@ -713,11 +774,18 @@ impl<'a> Hashcrypt<'a> {
 
     fn clear(&self) {
         self.reset_hash();
-        if self.op.get() != Op::Idle {
-            // Report the cancellation from a deferred call, as callbacks
-            // must not be issued from within this downcall.
-            self.deferred_result.set(Err(ErrorCode::CANCEL));
-            self.deferred_call.set();
+        let op = self.op.get();
+        if let Some(kind) = op.kind() {
+            self.op.set(Op::Done {
+                kind,
+                result: Err(ErrorCode::CANCEL),
+            });
+            // Report the cancellation from a deferred call, as callbacks must
+            // not be issued from within this downcall. A `Done` operation
+            // already has one scheduled.
+            if !matches!(op, Op::Done { .. }) {
+                self.deferred_call.set();
+            }
         }
     }
 }
@@ -735,8 +803,8 @@ fn notify_data<const L: usize>(
 
 impl DeferredCallClient for Hashcrypt<'_> {
     fn handle_deferred_call(&self) {
-        if let Some(result) = self.deferred_result.take() {
-            self.complete(result);
+        if let Op::Done { kind, result } = self.op.get() {
+            self.complete(kind, result);
         }
         if self.aes.service(&self.registers) {
             self.deferred_call.set();

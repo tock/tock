@@ -29,7 +29,7 @@ use kernel::hil::sensors;
 use kernel::syscall::{CommandReturn, SyscallDriver};
 use kernel::utilities::cells::{OptionalCell, TakeCell};
 use kernel::{ErrorCode, ProcessId};
-use tock_registers_v0::register_bitfields;
+use tock_registers::register_bitfields;
 
 use capsules_core::driver;
 
