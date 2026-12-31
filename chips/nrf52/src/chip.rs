@@ -40,9 +40,6 @@ const PWM0_BASE: StaticRef<crate::pwm::PwmRegisters> =
 const RADIO_BASE: StaticRef<crate::ble_radio::RadioRegisters> =
     unsafe { StaticRef::new(0x40001000 as *const crate::ble_radio::RadioRegisters) };
 
-const RTC1_BASE: StaticRef<crate::rtc::RtcRegisters> =
-    unsafe { StaticRef::new(0x40011000 as *const crate::rtc::RtcRegisters) };
-
 const SAADC_BASE: StaticRef<crate::adc::AdcRegisters> =
     unsafe { StaticRef::new(0x40007000 as *const crate::adc::AdcRegisters) };
 
@@ -147,7 +144,12 @@ impl<'a> Nrf52DefaultPeripherals<'a> {
             pwr_clk: crate::power::Power::new(POWER_BASE),
             ble_radio: crate::ble_radio::Radio::new(RADIO_BASE),
             trng: crate::trng::Trng::new(RNG_BASE),
-            rtc: crate::rtc::Rtc::new(RTC1_BASE),
+            // SAFETY: RTC1 is mapped at this address, and `rtc::registers`
+            // describes its registers. They are only accessed from the
+            // kernel's single thread.
+            rtc: crate::rtc::Rtc::new(unsafe {
+                crate::rtc::registers::Real::new(tock_registers::Mmio32::from_addr(0x40011000))
+            }),
             temp: crate::temperature::Temp::new(TEMP_BASE),
             timer0: crate::timer::TimerAlarm::new(TIMER0_BASE),
             timer1: crate::timer::TimerAlarm::new(TIMER1_BASE),
