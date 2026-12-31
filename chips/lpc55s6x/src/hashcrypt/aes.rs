@@ -5,21 +5,21 @@
 //! AES-128/192/256 in ECB, CBC and CTR modes using the HASH-AES (HASHCRYPT)
 //! engine of the LPC55S6x (UM11126, Section 48.12).
 //!
-//! The engine is shared with the SHA driver in the parent module through
-//! [`Engine`]. A `crypt()` holds it for its duration: the key, the IV and the
-//! chaining state between calls are kept in software and loaded into the
-//! engine at the start of every call. Consequently:
+//! A `crypt()` only stores its arguments; the work is done from the deferred
+//! call of the parent module, in batches of at most [`MAX_BATCH_BLOCKS`]. A
+//! batch loads the key and the IV into the engine, runs to completion and
+//! disables the engine again, so AES never holds the engine between events.
+//! Everything that has to survive a batch (key, chaining value, position) is
+//! kept in software. While a hash is in the engine, the operation waits; see
+//! the parent module for how the two share the engine.
 //!
-//! - `crypt()` returns `BUSY` while a hash operation is outstanding, or while
-//!   a hash has been started (data added) but not yet finished with `run`,
-//!   `verify` or `clear_data`, as that hash state only exists in the engine.
-//! - Hash operations return `BUSY` while a `crypt()` is in progress.
+//! ## Moving the data
 //!
-//! Data is moved by the CPU, one 128-bit block at a time: each block is
-//! written to `INDATA` and its result is read back from `DIGEST0..3` when
-//! the engine signals `DIGEST`. The engine's AHB bus master is not used, as
-//! it can only read input (the output must be read out by the CPU anyway)
-//! and may only access SRAM0/SRAMX.
+//! Within a batch the engine fetches the input itself as AHB bus master if it
+//! can (see [`can_master`]), which lets it start on the next block
+//! while the CPU stores the previous result. Otherwise the CPU writes the
+//! input to `INDATA`. The bus master cannot write results, so the CPU always
+//! polls for them and reads them out.
 //!
 //! Only software-provided (user) keys are supported; the PUF secret key bus
 //! is not used.
@@ -31,62 +31,39 @@
 //! [`disable`](symmetric_encryption::AES::disable) wipes the key, the IV and
 //! the chaining state; if a `crypt()` is in progress, they are wiped when it
 //! finishes, before the client is called. The engine is disabled at the end
-//! of every `crypt()`, which hides its output registers, and the key cannot
+//! of every batch, which hides its output registers, and the key cannot
 //! be read back from the engine. If the engine reports an error, the
 //! processed range of the destination is zeroed, so that a partly encrypted
 //! buffer is never handed out as ciphertext.
 
 use core::cell::Cell;
+use cortexm33::dma_fence::CortexMDmaFence;
 use kernel::ErrorCode;
 use kernel::hil::symmetric_encryption::{self, AES_BLOCK_SIZE, AESCBC, AESCtr, AESECB, AESKeySize};
 use kernel::utilities::cells::{MapCell, OptionalCell};
+use tock_registers_v0::fields::Field;
 use tock_registers_v0::interfaces::{Readable, Writeable};
 
-use super::{CRYPTCFG, CTRL, Engine, Hashcrypt, INT, Owner, STATUS};
+use super::{CRYPTCFG, CTRL, Hashcrypt, HashcryptRegisters, STATUS, can_master};
 
 /// Largest supported key, in 32-bit words (AES-256).
 const MAX_KEY_WORDS: usize = 8;
 
 const BLOCK_WORDS: usize = AES_BLOCK_SIZE / 4;
 
-/// Maximum number of `STATUS` reads before falling back to an interrupt.
+/// Maximum number of `STATUS` reads to wait for the engine.
 ///
 /// The engine runs on the CPU clock and takes at most 57 cycles per block
-/// (AES-256 decryption, UM11126 Section 48.12.5), and each poll takes
-/// several cycles, so this is a generous bound that is only reached if
-/// something is wrong.
-const POLL_LIMIT: usize = 64;
+/// (AES-256 decryption, UM11126 Section 48.12.5), so this generous bound is
+/// only reached if something is wrong.
+const POLL_LIMIT: usize = 1024;
 
-/// Maximum number of blocks processed per interrupt (1 KiB), to bound the
+/// Maximum number of blocks processed per deferred call (1 KiB), to bound the
 /// time the rest of the kernel is held up by a large `crypt()`.
-const MAX_BLOCKS_PER_INTERRUPT: usize = 64;
+const MAX_BATCH_BLOCKS: usize = 64;
 
 /// A block in the format written to and read from the engine.
 type Words = [u32; BLOCK_WORDS];
-
-/// An engine event to wait for, flagged in both `STATUS` and `INT`.
-#[derive(Clone, Copy)]
-enum Event {
-    /// WAITING: the engine can take the next block.
-    Waiting,
-    /// DIGEST: the result of the block in the engine is ready.
-    Digest,
-}
-
-/// Result of polling the engine.
-enum Poll {
-    Ready,
-    Failed,
-    Timeout,
-}
-
-/// Result of moving blocks through the engine.
-enum Progress {
-    /// Waiting for an interrupt to continue.
-    Pending,
-    Done,
-    Failed,
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -102,21 +79,28 @@ struct Operation {
     /// Range of `dest` being processed.
     start: usize,
     stop: usize,
-    /// Offset in `dest` of the next block to write to the engine.
-    write_pos: usize,
-    /// Offset in `dest` of the next result to read from the engine.
-    read_pos: usize,
+    /// Offset in `dest` of the next block to process. The operation is
+    /// finished when this reaches `stop`.
+    pos: usize,
 }
 
 impl Operation {
-    /// The input block at offset `pos` of `dest`, or `None` if it is outside
-    /// the buffers. A separate source holds the range from its start.
-    fn input(&self, pos: usize) -> Option<Words> {
-        let (buf, offset) = match &self.source {
-            Some(source) => (&**source, pos.checked_sub(self.start)?),
-            None => (&*self.dest, pos),
-        };
-        load_block(buf, offset)
+    /// Whether all blocks have been processed.
+    fn is_finished(&self) -> bool {
+        self.pos >= self.stop
+    }
+
+    /// The input for `start..stop` of `dest`. A separate source holds the
+    /// input from `self.start`. Fails if the range is outside the buffers.
+    fn input(&self, start: usize, stop: usize) -> Result<&[u8], ErrorCode> {
+        match &self.source {
+            Some(source) => start
+                .checked_sub(self.start)
+                .zip(stop.checked_sub(self.start))
+                .and_then(|(start, stop)| source.get(start..stop)),
+            None => self.dest.get(start..stop),
+        }
+        .ok_or(ErrorCode::FAIL)
     }
 
     /// Zero the processed range of `dest`.
@@ -129,6 +113,7 @@ impl Operation {
 
 /// The AES driver of the HASHCRYPT engine.
 pub(super) struct Aes<'a> {
+    fence: CortexMDmaFence,
     client: OptionalCell<&'a dyn symmetric_encryption::Client<'a>>,
 
     mode: Cell<Mode>,
@@ -145,8 +130,7 @@ pub(super) struct Aes<'a> {
     /// block (CBC) or the next counter block (CTR).
     chain: Cell<[u8; AES_BLOCK_SIZE]>,
 
-    /// The `crypt()` in progress, if any. The engine is held for AES exactly
-    /// while this is set.
+    /// The `crypt()` in progress or waiting for the engine, if any.
     operation: MapCell<Operation>,
     /// `disable` was called during a `crypt()`: wipe the key state when it
     /// finishes.
@@ -178,25 +162,20 @@ fn block_bytes(words: &Words) -> [u8; AES_BLOCK_SIZE] {
         .to_le_bytes()
 }
 
-/// The block at `offset` of `buf` as engine words, or `None` if it does not
-/// fit in `buf`.
-fn load_block(buf: &[u8], offset: usize) -> Option<Words> {
-    let block = buf.get(offset..)?.first_chunk::<AES_BLOCK_SIZE>()?;
-    Some(block_words(block))
-}
-
-/// Store a block given as engine words at `offset` of `buf`. Returns `None`
-/// if it does not fit in `buf`.
-fn store_block(buf: &mut [u8], offset: usize, words: &Words) -> Option<()> {
-    let block = buf.get_mut(offset..)?.first_chunk_mut::<AES_BLOCK_SIZE>()?;
+/// Store a block given as engine words at `offset` of `buf`. Fails if it does
+/// not fit in `buf`.
+fn store_block(buf: &mut [u8], offset: usize, words: &Words) -> Result<(), ErrorCode> {
+    let block = buf
+        .get_mut(offset..)
+        .and_then(|buf| buf.first_chunk_mut::<AES_BLOCK_SIZE>())
+        .ok_or(ErrorCode::FAIL)?;
     *block = block_bytes(words);
-    Some(())
+    Ok(())
 }
 
 /// Write the key to `INDATA` and its aliases, so that the engine sees it as
 /// one consecutive group.
-fn write_key(engine: &Engine, key: &[Cell<u32>]) {
-    let regs = engine.registers;
+fn write_key(regs: &HashcryptRegisters, key: &[Cell<u32>]) {
     let Some((first, rest)) = key.split_first() else {
         return;
     };
@@ -209,8 +188,7 @@ fn write_key(engine: &Engine, key: &[Cell<u32>]) {
 /// Write one block (data or an IV) to `INDATA` and its aliases.
 // Destructuring the fixed-size arrays avoids both indexing and the loop of
 // `write_key`.
-fn write_block(engine: &Engine, block: &Words) {
-    let regs = engine.registers;
+fn write_block(regs: &HashcryptRegisters, block: &Words) {
     let [w0, w1, w2, w3] = *block;
     let [alias0, alias1, alias2, ..] = &regs.alias;
     regs.indata.set(w0);
@@ -219,43 +197,39 @@ fn write_block(engine: &Engine, block: &Words) {
     alias2.set(w3);
 }
 
-/// Poll `STATUS` until `event` is flagged, for at most [`POLL_LIMIT`] reads.
-fn poll(engine: &Engine, event: Event) -> Poll {
-    let flag = match event {
-        Event::Waiting => STATUS::WAITING,
-        Event::Digest => STATUS::DIGEST,
-    };
+/// Poll `STATUS` until `flag` is set. Fails if the engine reports an error or
+/// does not respond.
+fn poll(regs: &HashcryptRegisters, flag: Field<u32, STATUS::Register>) -> Result<(), ErrorCode> {
     for _ in 0..POLL_LIMIT {
-        let status = engine.registers.status.extract();
-        // The key and IV are written before any data, so the engine asking
-        // for them means it did not take them (and would treat the data as
-        // key or IV).
-        let lost_key_or_iv = status.is_set(STATUS::WAITING)
-            && (status.is_set(STATUS::NEEDKEY) || status.is_set(STATUS::NEEDIV));
-        if status.is_set(STATUS::ERROR) || lost_key_or_iv {
-            return Poll::Failed;
+        let status = regs.status.extract();
+        if status.is_set(STATUS::ERROR) {
+            return Err(ErrorCode::FAIL);
         }
         if status.is_set(flag) {
-            return Poll::Ready;
+            return Ok(());
         }
     }
-    Poll::Timeout
+    Err(ErrorCode::FAIL)
 }
 
-/// Wait for `event` from the interrupt handler instead of polling.
-fn wait_interrupt(engine: &Engine, event: Event) {
-    let regs = engine.registers;
-    let flag = match event {
-        Event::Waiting => INT::WAITING::SET,
-        Event::Digest => INT::DIGEST::SET,
-    };
-    regs.intenclr.write(INT::WAITING::SET + INT::DIGEST::SET);
-    regs.intenset.write(flag + INT::ERROR::SET);
+/// Read the result of a block, which also makes room for the next one.
+fn read_output(regs: &HashcryptRegisters) -> Words {
+    // With MSW1ST_OUT set, the words come out in order with the bytes of each
+    // word reversed; swapping them gives words in the same format as the
+    // input.
+    let [d0, d1, d2, d3, ..] = &regs.digest;
+    [
+        d0.get().swap_bytes(),
+        d1.get().swap_bytes(),
+        d2.get().swap_bytes(),
+        d3.get().swap_bytes(),
+    ]
 }
 
 impl Aes<'_> {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(fence: CortexMDmaFence) -> Self {
         Aes {
+            fence,
             client: OptionalCell::empty(),
             mode: Cell::new(Mode::Ecb),
             encrypting: Cell::new(true),
@@ -268,7 +242,8 @@ impl Aes<'_> {
         }
     }
 
-    fn is_busy(&self) -> bool {
+    /// Whether a `crypt()` is in progress or waiting for the engine.
+    pub(super) fn is_busy(&self) -> bool {
         self.operation.is_some()
     }
 
@@ -356,7 +331,6 @@ impl Aes<'_> {
 
     fn crypt(
         &self,
-        engine: &Engine,
         source: Option<&'static mut [u8]>,
         dest: &'static mut [u8],
         start: usize,
@@ -366,13 +340,10 @@ impl Aes<'_> {
         Option<&'static mut [u8]>,
         &'static mut [u8],
     )> {
-        let checked = if !engine.is_clocked() {
-            Err(ErrorCode::OFF)
-        } else if self.is_busy() {
+        let checked = if self.is_busy() {
             Err(ErrorCode::BUSY)
         } else {
             self.validate(source.as_deref(), dest, start, stop)
-                .and_then(|()| engine.claim(Owner::Aes))
         };
         if let Err(e) = checked {
             return Some((Err(e), source, dest));
@@ -383,30 +354,20 @@ impl Aes<'_> {
             dest,
             start,
             stop,
-            write_pos: start,
-            read_pos: start,
+            pos: start,
         });
-        self.start_engine(engine);
-        // All blocks are moved from the interrupt handler, so the callback is
-        // never issued from within this call. WAITING is level sensitive, so
-        // the interrupt fires as soon as the engine is ready for data.
-        engine
-            .registers
-            .intenset
-            .write(INT::WAITING::SET + INT::ERROR::SET);
         None
     }
 
-    /// Configure the engine and load the key and, for CBC, the IV.
-    fn start_engine(&self, engine: &Engine) {
-        let regs = engine.registers;
+    /// Configure the engine and load the key and, for CBC and CTR, the IV.
+    fn start_engine(&self, regs: &HashcryptRegisters) {
         let mode = self.mode.get();
 
         let (aes_mode, decrypt) = match mode {
             Mode::Ecb => (CRYPTCFG::AESMODE::Ecb, !self.encrypting.get()),
             Mode::Cbc => (CRYPTCFG::AESMODE::Cbc, !self.encrypting.get()),
-            // CTR is done in software on top of ECB encryption.
-            Mode::Ctr => (CRYPTCFG::AESMODE::Ecb, false),
+            // CTR uses the encryption direction both ways.
+            Mode::Ctr => (CRYPTCFG::AESMODE::Ctr, false),
         };
         let direction = if decrypt {
             CRYPTCFG::AESDECRYPT::Decrypt
@@ -419,11 +380,14 @@ impl Aes<'_> {
             6 => CRYPTCFG::AESKEYSZ::Bits192,
             _ => CRYPTCFG::AESKEYSZ::Bits256,
         };
+        // AESCTRPOS 0 puts the counter in the last halfword of the IV, which is
+        // loaded most significant word first.
         regs.cryptcfg.write(
             aes_mode
                 + direction
                 + key_size
                 + CRYPTCFG::AESSECRET::CLEAR
+                + CRYPTCFG::AESCTRPOS.val(0)
                 + CRYPTCFG::MSW1ST_OUT::SET
                 + CRYPTCFG::SWAPKEY::SET
                 + CRYPTCFG::SWAPDAT::SET
@@ -435,153 +399,131 @@ impl Aes<'_> {
         regs.ctrl.write(CTRL::NEW_HASH::SET);
         regs.ctrl.write(CTRL::MODE::Aes + CTRL::NEW_HASH::SET);
 
-        // The engine expects the key (NEEDKEY), then for CBC the IV (NEEDIV),
+        // The engine expects the key (NEEDKEY), then the IV (NEEDIV),
         // and takes them as soon as they are written.
         // `key_words` is at most `MAX_KEY_WORDS`, so the key is always found.
         if let Some(key) = self.key.get(..key_words) {
-            write_key(engine, key);
+            write_key(regs, key);
         }
-        if mode == Mode::Cbc {
-            write_block(engine, &block_words(&self.chain.get()));
+        if mode != Mode::Ecb {
+            write_block(regs, &block_words(&self.chain.get()));
         }
     }
 
-    /// Move blocks of `op` through the engine, polling it between blocks.
-    /// Returns [`Progress::Pending`] after [`MAX_BLOCKS_PER_INTERRUPT`]
-    /// blocks, or if the engine does not respond within the polling limit;
-    /// an interrupt then continues the operation.
+    /// Run the next batch of `op`. Fails if the engine does.
     ///
-    /// Each iteration is one step: with a block in the engine, wait for its
-    /// result and store it; otherwise wait until the engine takes data and
-    /// write the next block. The steps share their calls to the helpers, so
-    /// that each helper has a single call site, which the compiler inlines
-    /// even when optimizing for size. That matters here: the kernel runs
-    /// from flash with prefetch off, where an out-of-line call per block
-    /// costs far more than the engine takes for the block.
-    fn process(&self, engine: &Engine, op: &mut Operation) -> Progress {
+    /// The engine does the chaining, so the loop is the same for all modes;
+    /// only the chaining value for the next batch depends on the mode.
+    fn process(&self, regs: &HashcryptRegisters, op: &mut Operation) -> Result<(), ErrorCode> {
         let mode = self.mode.get();
-        let encrypting = self.encrypting.get();
-        // CBC chaining value as engine words, and CTR counter.
-        let chain_bytes = self.chain.get();
-        let mut chain = block_words(&chain_bytes);
-        let mut counter = u128::from_be_bytes(chain_bytes);
+        let chain = self.chain.get();
+        let mut blocks = core::cmp::min((op.stop - op.pos) / AES_BLOCK_SIZE, MAX_BATCH_BLOCKS);
+        if mode == Mode::Ctr {
+            // The engine only increments the low 16 bits of the counter. End
+            // the batch where they wrap; the carry is done in software below.
+            let counter = usize::from(u128::from_be_bytes(chain) as u16);
+            blocks = core::cmp::min(blocks, 0x1_0000 - counter);
+        }
+        let end = op.pos + blocks * AES_BLOCK_SIZE;
 
-        let mut blocks = 0;
-        let progress = loop {
-            let in_engine = op.read_pos < op.write_pos;
-            if !in_engine {
-                if op.write_pos >= op.stop {
-                    break Progress::Done;
-                }
-                if blocks == MAX_BLOCKS_PER_INTERRUPT {
-                    // Let the rest of the kernel run. WAITING is level
-                    // sensitive, so the interrupt is taken again right away.
-                    wait_interrupt(engine, Event::Waiting);
-                    break Progress::Pending;
-                }
+        let input = op.input(op.pos, end)?;
+        // The last ciphertext block is the IV for the next batch in CBC
+        // decryption. Save it, as it may be overwritten in place.
+        let last_input = *input
+            .last_chunk::<AES_BLOCK_SIZE>()
+            .ok_or(ErrorCode::FAIL)?;
+
+        self.start_engine(regs);
+        let master = can_master(input);
+        if master {
+            poll(regs, STATUS::WAITING)?;
+            // In AES mode, COUNT is in 128-bit blocks. The engine reads each
+            // block before signalling its result, so decrypting or encrypting
+            // in place never overwrites input that is still needed.
+            regs.start_master(self.fence, input, blocks);
+        }
+
+        // Each round feeds a block, then stores the result of the previous
+        // one while the engine is working.
+        let mut output: Option<Words> = None;
+        let mut pos = op.pos;
+        loop {
+            if pos < end && !master {
+                let block = op
+                    .input(pos, pos + AES_BLOCK_SIZE)?
+                    .first_chunk()
+                    .ok_or(ErrorCode::FAIL)?;
+                let words = block_words(block);
+                poll(regs, STATUS::WAITING)?;
+                write_block(regs, &words);
             }
-
-            // DIGEST is set when the result of the block in the engine is
-            // ready. In AES mode, WAITING is only set once the previous
-            // result has been read; writing earlier is an overrun error.
-            let event = if in_engine {
-                Event::Digest
-            } else {
-                Event::Waiting
-            };
-            match poll(engine, event) {
-                Poll::Ready => {}
-                Poll::Failed => break Progress::Failed,
-                Poll::Timeout => {
-                    wait_interrupt(engine, event);
-                    break Progress::Pending;
-                }
+            if let Some(words) = output {
+                store_block(op.dest, pos - AES_BLOCK_SIZE, &words)?;
             }
-
-            // CTR mode XORs the input into the result; the other modes write
-            // the input to the engine.
-            let pos = if in_engine { op.read_pos } else { op.write_pos };
-            let data = if in_engine == (mode == Mode::Ctr) {
-                let Some(data) = op.input(pos) else {
-                    break Progress::Failed;
-                };
-                data
-            } else {
-                [0; BLOCK_WORDS]
-            };
-
-            if in_engine {
-                // With MSW1ST_OUT set, the words come out in order with the
-                // bytes of each word reversed; swapping
-                // them gives words in the same format as the input.
-                let digest = &engine.registers.digest;
-                let out: Words = [
-                    digest[0].get().swap_bytes() ^ data[0],
-                    digest[1].get().swap_bytes() ^ data[1],
-                    digest[2].get().swap_bytes() ^ data[2],
-                    digest[3].get().swap_bytes() ^ data[3],
-                ];
-                match mode {
-                    Mode::Ctr => counter = counter.wrapping_add(1),
-                    Mode::Cbc if encrypting => chain = out,
-                    Mode::Ecb | Mode::Cbc => {}
-                }
-                if store_block(op.dest, pos, &out).is_none() {
-                    break Progress::Failed;
-                }
-                op.read_pos += AES_BLOCK_SIZE;
-            } else {
-                let block = match mode {
-                    Mode::Ctr => block_words(&counter.to_be_bytes()),
-                    // The ciphertext block is the IV for the next block. It
-                    // is saved here because it may be overwritten in place.
-                    Mode::Cbc if !encrypting => {
-                        chain = data;
-                        data
-                    }
-                    Mode::Ecb | Mode::Cbc => data,
-                };
-                write_block(engine, &block);
-                op.write_pos += AES_BLOCK_SIZE;
-                blocks += 1;
+            if pos >= end {
+                break;
             }
-        };
+            poll(regs, STATUS::DIGEST)?;
+            output = Some(read_output(regs));
+            pos += AES_BLOCK_SIZE;
+        }
 
         self.chain.set(match mode {
-            Mode::Ctr => counter.to_be_bytes(),
-            Mode::Cbc => block_bytes(&chain),
-            Mode::Ecb => chain_bytes,
+            Mode::Ecb => chain,
+            Mode::Ctr => u128::from_be_bytes(chain)
+                .wrapping_add(blocks as u128)
+                .to_be_bytes(),
+            Mode::Cbc if self.encrypting.get() => *op
+                .dest
+                .get(..end)
+                .and_then(|dest| dest.last_chunk())
+                .ok_or(ErrorCode::FAIL)?,
+            Mode::Cbc => last_input,
         });
-        progress
+        op.pos = end;
+        Ok(())
     }
 
-    /// Handle an interrupt while this driver holds the engine.
-    pub(super) fn handle_interrupt(&self, engine: &Engine) {
-        // The buffers are borrowed once per batch rather than for every
-        // block: with the kernel running from flash, per-block overhead
-        // costs far more than the engine itself.
-        let progress = self.operation.map(|op| {
-            let progress = self.process(engine, op);
-            if let Progress::Failed = progress {
-                // Do not hand out a partial result: with in-place
-                // encryption the rest of the range would still be
-                // plaintext.
-                op.clear_output();
+    /// Run one batch of the operation in progress, if any, and return whether
+    /// nothing is left to process. No hash may be in the engine. Does not
+    /// issue callbacks.
+    pub(super) fn advance(&self, regs: &HashcryptRegisters) -> bool {
+        self.operation.map_or(true, |op| {
+            if !op.is_finished() {
+                let result = self.process(regs, op);
+                regs.disable();
+                if result.is_err() {
+                    // Do not hand out a partial result: with in-place
+                    // encryption the rest of the range would still be
+                    // plaintext.
+                    op.clear_output();
+                    op.pos = op.stop;
+                }
             }
-            progress
-        });
-        // Without an operation there is nothing to continue, but the engine
-        // must still be released.
-        if !matches!(progress, Some(Progress::Pending)) {
-            self.finish(engine);
-        }
+            op.is_finished()
+        })
     }
 
-    /// Release the engine and return the buffers to the client.
-    fn finish(&self, engine: &Engine) {
-        engine.disable();
+    /// Continue the operation in progress, if any, and issue its callback
+    /// once it is finished. Must be called from the deferred call. Returns
+    /// whether it has to be called again; it does not while a hash is in the
+    /// engine, as the end of the hash schedules the deferred call.
+    pub(super) fn service(&self, regs: &HashcryptRegisters) -> bool {
+        if !self.operation.map_or(true, |op| op.is_finished()) {
+            if regs.is_hashing() {
+                return false;
+            }
+            if !self.advance(regs) {
+                return true;
+            }
+        }
+        self.finish();
+        false
+    }
+
+    /// Return the buffers of the finished operation, if any, to the client.
+    fn finish(&self) {
         let op = self.operation.take();
-        engine.release(Owner::Aes);
         // Wipe before the callback, which may already set a new key.
         if self.wipe_pending.get() {
             self.wipe();
@@ -632,8 +574,14 @@ impl<'a, K: AESKeySize> symmetric_encryption::AES<'a, K> for Hashcrypt<'a> {
         Option<&'static mut [u8]>,
         &'static mut [u8],
     )> {
-        self.aes
-            .crypt(&self.engine, source, dest, start_index, stop_index)
+        if !self.clocks.is_hashcrypt_clock_enabled() {
+            return Some((Err(ErrorCode::OFF), source, dest));
+        }
+        let rejected = self.aes.crypt(source, dest, start_index, stop_index);
+        if rejected.is_none() {
+            self.deferred_call.set();
+        }
+        rejected
     }
 }
 
